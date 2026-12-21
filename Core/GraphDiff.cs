@@ -25,6 +25,19 @@ namespace Atom.GraphProcessor
                 throw new ArgumentException("比较需要两份包含拓扑的快照。");
             if (before.graphType != after.graphType) throw new ArgumentException("只能比较同类型的图。");
             var result = new GraphDiff();
+            if (before.variables != null || after.variables != null)
+            {
+                var previous = before.variables?.ToDictionary(v => v.id) ?? new Dictionary<string, GraphVariable>();
+                var current = after.variables?.ToDictionary(v => v.id) ?? new Dictionary<string, GraphVariable>();
+                foreach (var key in previous.Keys.Union(current.Keys).OrderBy(k => k, StringComparer.Ordinal))
+                {
+                    previous.TryGetValue(key, out var a);
+                    current.TryGetValue(key, out var b);
+                    if (a?.SameAs(b) == true) continue;
+                    result.changes.Add(new GraphChange { op = a == null ? "addVariable" : b == null ? "removeVariable" : "setVariable",
+                        id = key, parameter = (b ?? a).name, before = a, after = b });
+                }
+            }
             var left = before.nodes.ToDictionary(n => n.id);
             var right = after.nodes.ToDictionary(n => n.id);
             foreach (var id in left.Keys.Union(right.Keys).OrderBy(GraphTransaction.ParseId))

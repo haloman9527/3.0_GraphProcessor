@@ -21,6 +21,8 @@ namespace Atom.GraphProcessor
         public string direction;
         public string type;
         public string capacity;
+        public string valueMode, parameter;
+        public bool execution;
         public int connections;
     }
 
@@ -53,6 +55,7 @@ namespace Atom.GraphProcessor
         public int activeConnectionCount;
         public List<GraphIssue> issues = new List<GraphIssue>();
         public List<GraphNodeInfo> nodes;
+        [NonSerialized] public List<GraphVariable> variables;
         public List<GraphLinkInfo> connections;
         public bool IsValid => issues.Count == 0;
 
@@ -78,6 +81,8 @@ namespace Atom.GraphProcessor
                 result.parameters = new Dictionary<string,object>();
                 foreach (var p in entry.Parameters.Values) result.parameters.Add(p.Name, p.Read(node.Model));
             }
+            if (node.Model is GraphVariableNode variable)
+                result.parameters = new Dictionary<string, object> { ["variableId"] = variable.variableId, ["write"] = variable.write };
             foreach (var port in node.Ports.Values)
             {
                 result.ports.Add(new GraphPortInfo
@@ -86,6 +91,9 @@ namespace Atom.GraphProcessor
                     type = port.PortType.FullName,
                     direction = port.Direction.IsInput() ? "input" : "output",
                     capacity = port.Capacity == BasePort.Capacity.Single ? "single" : "multi",
+                    valueMode = port.ValueMode.ToString(),
+                    parameter = port.ParameterName,
+                    execution = port.IsExecution,
                     connections = port.Connections.Count
                 });
             }
@@ -118,6 +126,8 @@ namespace Atom.GraphProcessor
             foreach (var message in graph.ValidateModel().Messages) Record(message);
             if (!includeTopology) return report;
 
+            if (graph.Model.variables.Count != 0)
+                report.variables = graph.Model.variables.ConvertAll(v => v?.Copy());
             report.nodes = new List<GraphNodeInfo>(graph.Nodes.Count);
             var ids = new List<long>(graph.Nodes.Keys);
             ids.Sort();

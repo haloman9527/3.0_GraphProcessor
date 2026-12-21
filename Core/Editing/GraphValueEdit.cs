@@ -93,6 +93,14 @@ namespace Atom.GraphProcessor
         public IGraphValueEdit<T> BeginValueEdit<TNode,T>(TNode model, Expression<Func<TNode,T>> select, IValueSnapshot<T> snapshot = null)
             where TNode : BaseNode => Property(model, select, snapshot).Begin();
 
+        public IGraphValueEdit<object> BeginVariableEdit(string id)
+        {
+            GraphVariable ResolveVariable() => GraphVariables.Find(Graph, id) ?? throw new ArgumentException("变量已移除。");
+            // 撤销改名或修改属性后，变量实例可能已替换。始终按稳定 ID 解析。
+            return new ValueCommand<object>(this, null, "修改变量 · " + ResolveVariable().name,
+                () => ResolveVariable().Value, value => ResolveVariable().Value = value, null).Begin();
+        }
+
         public IGraphValueEdit<object> BeginParameterEdit(BaseNodeProcessor node, string name)
         {
             if (Resolve(node.Model) != node) throw new ArgumentException("目标处理器已失效。");
@@ -128,7 +136,7 @@ namespace Atom.GraphProcessor
                 this.read = read;
                 this.write = write;
                 this.snapshot = snapshot ?? Snapshot<T>.Default;
-                Description = $"修改 #{model.id} · {name}";
+                Description = model == null ? name : $"修改 #{model.id} · {name}";
                 before = this.snapshot.Capture(read());
             }
             internal T CopyCurrent() => snapshot.Restore(before);
@@ -140,7 +148,7 @@ namespace Atom.GraphProcessor
             }
             private CommandResult Apply(T value)
             {
-                owner.Resolve(model);
+                if (model != null) owner.Resolve(model);
                 var previous = snapshot.Capture(read());
                 try { write(snapshot.Restore(value)); }
                 catch

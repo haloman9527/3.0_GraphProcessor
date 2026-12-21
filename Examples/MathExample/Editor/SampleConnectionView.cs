@@ -22,11 +22,10 @@ public class SampleConnectionView : BaseConnectionView
 {
     protected override EdgeControl CreateEdgeControl()
     {
-        return new BetterEdgeControl(this)
-        {
-            capRadius = 4f,
-            interceptWidth = 6f
-        };
+        var control = base.CreateEdgeControl();
+        control.capRadius = 4f;
+        control.interceptWidth = 6f;
+        return control;
     }
 }
 #endif

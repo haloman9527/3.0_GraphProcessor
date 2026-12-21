@@ -35,10 +35,9 @@ namespace Atom.GraphProcessor.Editors
             public readonly List<BaseConnection> Connections = new List<BaseConnection>();
             public readonly List<Group> Groups = new List<Group>();
             public readonly List<StickyNote> Notes = new List<StickyNote>();
-            public readonly List<PlacematData> Placemats = new List<PlacematData>();
             public InternalVector2Int Anchor;
 
-            public bool HasData => Nodes.Count > 0 || Notes.Count > 0 || Groups.Count > 0 || Placemats.Count > 0;
+            public bool HasData => Nodes.Count > 0 || Notes.Count > 0 || Groups.Count > 0;
         }
 
         private enum SelectionAlignMode
@@ -54,6 +53,75 @@ namespace Atom.GraphProcessor.Editors
         private readonly List<BasePortView> m_CompatibilityPreviewPorts = new List<BasePortView>(32);
         private BasePortView m_CompatibilityPreviewSource;
 
+        private BaseNodeView shiftClickNode;
+        private Vector2 shiftClickStart;
+        private const float DragThreshold = 4f;
+
+        private void BeginShiftClick(MouseDownEvent evt)
+        {
+            shiftClickNode = null;
+            if (evt.button != 0 || !evt.shiftKey || evt.actionKey || evt.altKey) return;
+            for (var target = evt.target as VisualElement; target != null && target != this; target = target.parent)
+            {
+                if (target is BaseNodeView node)
+                {
+                    if (node.Owner == this && node.Selectable)
+                    {
+                        shiftClickNode = node;
+                        shiftClickStart = evt.mousePosition;
+                    }
+                    return;
+                }
+                if (target is Port || target is IMGUIContainer || target.focusable || target.ClassListContains("gp-scrub")) return;
+            }
+        }
+
+        private void TrackShiftClick(MouseMoveEvent evt)
+        {
+            if (shiftClickNode == null) return;
+            if (!evt.shiftKey || (evt.mousePosition - shiftClickStart).sqrMagnitude >= DragThreshold * DragThreshold)
+            {
+                var source = shiftClickNode;
+                shiftClickNode = null;
+                if (evt.shiftKey && this.HasMouseCapture() && selection.Contains(source))
+                {
+                    var members = new List<BaseNodeProcessor>();
+                    foreach (var item in selection)
+                        if (item is BaseNodeView node && node.Movable && ViewModel.Groups.NodeGroupMap.TryGetValue(node.ViewModel.ID, out var group) &&
+                            !selection.Contains(GetGroupView(group.ID))) members.Add(node.ViewModel);
+                    if (members.Count > 0) Context.Do(new RemoveFromGroupCommand(ViewModel, members.ToArray()));
+                }
+                return;
+            }
+            // 阻止轻微抖动启动原生拖拽，超过阈值后交给 SelectionDragger。
+            evt.StopPropagation();
+        }
+
+        private void EndShiftClick(MouseUpEvent evt)
+        {
+            var node = shiftClickNode;
+            shiftClickNode = null;
+            if (node != null && evt.button == 0 && evt.shiftKey && node.panel == panel &&
+                (evt.mousePosition - shiftClickStart).sqrMagnitude < DragThreshold * DragThreshold)
+                node.SelectDownstream();
+        }
+
+        private void AddUngroupAction(DropdownMenu menu, VisualElement target)
+        {
+            var clicked = target as BaseNodeView ?? target?.GetFirstAncestorOfType<BaseNodeView>();
+            var nodes = new List<BaseNodeProcessor>();
+            void Include(BaseNodeView node)
+            {
+                if (node.Owner == this && ViewModel.Groups.NodeGroupMap.ContainsKey(node.ViewModel.ID))
+                    nodes.Add(node.ViewModel);
+            }
+            if (clicked != null && !selection.Contains(clicked)) Include(clicked);
+            else foreach (var item in selection)
+                if (item is BaseNodeView node) Include(node);
+            if (nodes.Count == 0) return;
+            menu.AppendAction("移出分组", _ => Context.Do(new RemoveFromGroupCommand(ViewModel, nodes.ToArray())));
+        }
+
         protected virtual void OnCreated()
         {
         }
@@ -62,38 +130,33 @@ namespace Atom.GraphProcessor.Editors
         {
         }
 
+        private void CreateGroup(Vector2 position)
+        {
+            var group = ViewModel.NewGroup("新分组");
+            var members = new List<BaseNodeProcessor>();
+            foreach (var item in selection)
+                if (item is BaseNodeView node) members.Add(node.ViewModel);
+            group.Position = position.ToInternalVector2Int();
+            group.ManualSize = members.Count == 0;
+            group.Size = new InternalVector2Int(420, 260);
+            var create = new CommandService.CombinedCommands();
+            if (members.Count > 0) create.Add(new RemoveFromGroupCommand(ViewModel, members.ToArray()));
+            create.Add(new AddGroupCommand(ViewModel, group));
+            if (members.Count > 0) create.Add(new AddToGroupCommand(ViewModel, group, members.ToArray()));
+            Context.Do(create);
+        }
+
         public override void BuildContextualMenu(ContextualMenuPopulateEvent evt)
         {
             var mousePosition = evt.mousePosition;
             var localMousePosition = contentViewContainer.WorldToLocal(mousePosition);
-            evt.menu.AppendAction("Create Group", delegate
+            foreach (var item in selection)
             {
-                var group = ViewModel.NewGroup("New Group");
-                // 收集选中的节点
-                var selectedNodes = new List<BaseNodeProcessor>();
-                foreach (var select in selection)
-                {
-                    if (select is BaseNodeView nodeView)
-                        selectedNodes.Add(nodeView.ViewModel);
-                }
-                var capturedGraph = ViewModel;
-                var capturedNodes = selectedNodes.ToArray();
-                // 将 AddGroup + AddToGroup 封装为单个 Undo 步骤，避免跨帧分割
-                this.Context.Do(
-                    () =>
-                    {
-                        capturedGraph.AddGroup(group);
-                        foreach (var node in capturedNodes)
-                            capturedGraph.Groups.AddNodeToGroup(group, node);
-                    },
-                    () =>
-                    {
-                        foreach (var node in capturedNodes)
-                            capturedGraph.Groups.RemoveNodeFromGroup(node);
-                        capturedGraph.RemoveGroup(group);
-                    });
-            }, (DropdownMenuAction a) => canDeleteSelection && selection.Find(s => s is BaseNodeView) != null ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Hidden);
-
+                if (!(item is BaseNodeView)) continue;
+                evt.menu.AppendAction("创建分组", _ => CreateGroup(localMousePosition));
+                break;
+            }
+            AddUngroupAction(evt.menu, evt.target as VisualElement);
             base.BuildContextualMenu(evt);
 
             evt.menu.MenuItems().RemoveAll(item =>
@@ -138,12 +201,6 @@ namespace Atom.GraphProcessor.Editors
                 data.content = "contents";
                 var note = ViewModelFactory.ProduceViewModel(data) as StickyNoteProcessor;
                 this.Context.Do(() => { graph.AddNote(note); }, () => { graph.RemoveNote(note.ID); });
-            });
-
-            evt.menu.AppendAction("Create Placemat", delegate
-            {
-                var placemat = ViewModel.NewPlacemat(localMousePosition.ToInternalVector2Int());
-                this.Context.Do(() => { graph.AddPlacemat(placemat); }, () => { graph.RemovePlacemat(placemat.ID); });
             });
 
             evt.menu.AppendSeparator();
@@ -225,23 +282,33 @@ namespace Atom.GraphProcessor.Editors
             return entries;
         }
 
-        internal void CreateNodeFromLibraryEntry(NodeMenuWindow.INodeEntry entry)
+        internal bool CreateFromCatalog(NodeMenuWindow.INodeEntry entry, InternalVector2Int position,
+            PortProcessor source, string targetName)
         {
-            if (entry == null)
-                return;
-
-            // 浮动节点库会遮住鼠标位置，在可见画布中央创建并选中新节点。
-            var position = contentViewContainer.WorldToLocal(worldBound.center).ToInternalVector2Int();
+            if (entry == null || Context.graphWindow.GraphView != this) return false;
             var node = entry.CreateNode(ViewModel, position);
-            if (node == null)
-                return;
-
-            Context.Do(new AddNodeCommand(ViewModel, node));
+            if (node == null) return false;
+            if (source == null) Context.Do(new AddNodeCommand(ViewModel, node));
+            else
+            {
+                if (source.Owner?.Owner != ViewModel || !source.Owner.Ports.TryGetValue(source.Name, out var live) ||
+                    live != source || targetName == null || !node.Ports.TryGetValue(targetName, out var target))
+                {
+                    Context.graphWindow.ShowNotification(new GUIContent("端口已变化，请重新连接"));
+                    return false;
+                }
+                var from = source.Direction.IsInput() ? target : source;
+                var to = source.Direction.IsInput() ? source : target;
+                if (!BaseGraphProcessor.ArePortsCompatible(from, to)) return false;
+                Context.Do(new CreateConnectedNodeCommand(ViewModel, node, from, to));
+            }
+            if (!ViewModel.Nodes.ContainsKey(node.ID)) return false;
             if (NodeViews.TryGetValue(node.ID, out var view))
             {
                 ClearSelection();
                 AddToSelection(view);
             }
+            return true;
         }
 
         protected virtual BaseNodeView NewNodeView(BaseNodeProcessor nodeVM)
@@ -261,19 +328,8 @@ namespace Atom.GraphProcessor.Editors
 
         protected virtual void UpdateInspector()
         {
-            foreach (var element in selection)
-            {
-                if (!ObjectEditor.HasEditor(element.GetType()))
-                    continue;
-
-                ObjectInspector.Show(element);
-                return;
-            }
-
-            if (Selection.activeGameObject != null && Selection.activeGameObject.GetComponent<IGraphAssetOwner>() != null)
-                return;
-
-            ObjectInspector.Show(this);
+            // 图内选择只更新所属窗口，保持 Unity 的全局选择不变。
+            Context?.graphWindow?.RequestInspectorRefresh(this);
         }
 
         protected virtual bool IsCompatible(BasePortView fromPortView, BasePortView toPortView, NodeAdapter nodeAdapter)
@@ -290,18 +346,6 @@ namespace Atom.GraphProcessor.Editors
         {
             return output != null && input != null && output.direction == Direction.Output &&
                    input.direction == Direction.Input && IsCompatible(output, input, null);
-        }
-
-        private bool IsNodeEntryCompatibleWithSourcePort(NodeMenuWindow.INodeEntry entry, PortProcessor sourcePort)
-        {
-            if (entry?.NodeType == null || sourcePort == null)
-                return false;
-
-            var node = CreateTemporaryNode(entry.NodeType);
-            if (node == null)
-                return false;
-
-            return FindBestCompatiblePort(node, sourcePort) != null;
         }
 
         internal BaseNodeProcessor CreateTemporaryNode(Type nodeType)
@@ -327,58 +371,9 @@ namespace Atom.GraphProcessor.Editors
 
         internal void OpenNodeMenuForPort(BasePortView sourcePortView, Vector2 screenPosition)
         {
-            if (sourcePortView == null)
-                return;
-
-            var sourcePort = sourcePortView.ViewModel;
-            if (sourcePort == null)
-                return;
-
-            var nodeMenu = PrepareMenu($"连接到 {sourcePort.Name} · {GetPortDirectionLabel(sourcePort.Direction)} · {GetPortTypeLabel(sourcePort.PortType)}");
-
-            var compatibleNodeTypes = new HashSet<Type>();
-            for (var i = 0; i < nodeMenu.entries.Count; i++)
-            {
-                var entry = nodeMenu.entries[i];
-                if (entry?.NodeType == null)
-                    continue;
-                if (IsNodeEntryCompatibleWithSourcePort(entry, sourcePort))
-                    compatibleNodeTypes.Add(entry.NodeType);
-            }
-
-            if (compatibleNodeTypes.Count == 0)
-            {
-                Context?.graphWindow?.ShowNotification(new GUIContent($"没有匹配端口 {sourcePort.Name} 的节点"));
-                return;
-            }
-
-            nodeMenu.SetFilter(entry =>
-            {
-                return entry?.NodeType != null && compatibleNodeTypes.Contains(entry.NodeType);
-            });
-
-            nodeMenu.SetNodeCreatedHandler(newNode =>
-            {
-                if (newNode == null)
-                    return true;
-
-                var targetPort = FindBestCompatiblePort(newNode, sourcePort);
-                if (targetPort == null || sourcePort.Owner?.Owner != ViewModel)
-                {
-                    Context.graphWindow.ShowNotification(new GUIContent("端口已变化，请重新连接"));
-                    return true;
-                }
-
-                var from = sourcePort.Direction.IsInput() ? targetPort : sourcePort;
-                var to = sourcePort.Direction.IsInput() ? sourcePort : targetPort;
-                Context.Do(new CreateConnectedNodeCommand(ViewModel, newNode, from, to));
-                if (!ViewModel.Nodes.ContainsKey(newNode.ID))
-                    Context.graphWindow.ShowNotification(new GUIContent("连接失败，已取消创建节点"));
-
-                return true;
-            });
-
-            SearchWindow.Open(new SearchWindowContext(screenPosition), nodeMenu);
+            if (sourcePortView?.ViewModel == null) return;
+            var window = Context.graphWindow;
+            window.OpenLibrarySearch(window.rootVisualElement.LocalToWorld(screenPosition - window.position.position), sourcePortView.ViewModel);
         }
 
         internal void ShowPortCompatibilityPreview(BasePortView sourcePortView)
@@ -418,38 +413,6 @@ namespace Atom.GraphProcessor.Editors
             m_CompatibilityPreviewPorts.Clear();
         }
 
-        private static PortProcessor FindBestCompatiblePort(BaseNodeProcessor node, PortProcessor sourcePort)
-        {
-            if (node == null || sourcePort == null)
-                return null;
-
-            var sourceIsInput = sourcePort.Direction.IsInput();
-            var needInput = !sourceIsInput;
-            var targetDirection = needInput ? BasePort.Direction.Left : BasePort.Direction.Right;
-            PortProcessor fallback = null;
-
-            foreach (var port in node.Ports.Values)
-            {
-                var isInput = port.Direction.IsInput();
-                if (needInput != isInput)
-                    continue;
-
-                var compatible = sourceIsInput
-                    ? BaseGraphProcessor.ArePortsCompatible(port, sourcePort)
-                    : BaseGraphProcessor.ArePortsCompatible(sourcePort, port);
-                if (!compatible)
-                    continue;
-
-                if (port.Direction == targetDirection)
-                    return port;
-
-                if (fallback == null)
-                    fallback = port;
-            }
-
-            return fallback;
-        }
-
         private sealed class CreateConnectedNodeCommand : ICommand
         {
             private readonly ICommand command;
@@ -460,28 +423,6 @@ namespace Atom.GraphProcessor.Editors
             }
             public CommandResult Execute() => command.Execute();
             public CommandResult Undo() => command.Undo();
-        }
-
-        private static string GetPortDirectionLabel(BasePort.Direction direction)
-        {
-            switch (direction)
-            {
-                case BasePort.Direction.Left:
-                    return "Input";
-                case BasePort.Direction.Top:
-                    return "Input";
-                case BasePort.Direction.Right:
-                    return "Output";
-                case BasePort.Direction.Bottom:
-                    return "Output";
-                default:
-                    return direction.ToString();
-            }
-        }
-
-        private static string GetPortTypeLabel(Type portType)
-        {
-            return portType == null ? "Any" : portType.Name;
         }
 
         public void CopySelectionToClipboard()
@@ -497,13 +438,29 @@ namespace Atom.GraphProcessor.Editors
             s_PasteSerial = 0;
         }
 
+        public override EventPropagation DeleteSelection()
+        {
+            if (!selection.Exists(item => item is GroupView)) return base.DeleteSelection();
+
+            // GraphView 默认会递归收集组内节点和连线。删除分组时只提交显式选中的元素，节点关联线由删除命令处理。
+            var targets = new List<GraphElement>(selection.Count);
+            foreach (var item in selection)
+                if (item is GraphElement element && (element.capabilities & Capabilities.Deletable) != 0) targets.Add(element);
+            if (targets.Count == 0) return EventPropagation.Continue;
+            DeleteElements(targets);
+            ClearSelection();
+            return EventPropagation.Stop;
+        }
+
         public void CutSelectionToClipboard()
         {
             if (selection.Count == 0)
                 return;
 
             CopySelectionToClipboard();
-            DeleteSelectionCallback(AskUser.DontAskUser);
+            // 剪贴板包含整组内容，剪切时保留 Unity 的递归删除行为。
+            if (selection.Exists(item => item is GroupView) && deleteSelection == null) base.DeleteSelection();
+            else DeleteSelectionCallback(AskUser.DontAskUser);
         }
 
         public void DuplicateSelection()
@@ -544,15 +501,6 @@ namespace Atom.GraphProcessor.Editors
                 noteModel.id = GraphProcessorUtil.GenerateId();
                 noteModel.position = noteModel.position + delta;
                 noteVMs.Add(ViewModelFactory.ProduceViewModel(noteModel) as StickyNoteProcessor);
-            }
-
-            var placematVMs = new List<PlacematProcessor>(clip.Placemats.Count);
-            for (var i = 0; i < clip.Placemats.Count; i++)
-            {
-                var placematModel = (PlacematData)CloneModel(clip.Placemats[i]);
-                placematModel.id = GraphProcessorUtil.GenerateId();
-                placematModel.position = placematModel.position + delta;
-                placematVMs.Add(ViewModelFactory.ProduceViewModel(placematModel) as PlacematProcessor);
             }
 
             var groupVMs = new List<GroupProcessor>(clip.Groups.Count);
@@ -611,8 +559,6 @@ namespace Atom.GraphProcessor.Editors
             {
                 for (var i = 0; i < noteVMs.Count; i++)
                     graph.AddNote(noteVMs[i]);
-                for (var i = 0; i < placematVMs.Count; i++)
-                    graph.AddPlacemat(placematVMs[i]);
                 for (var i = 0; i < groupVMs.Count; i++)
                     graph.AddGroup(groupVMs[i]);
                 for (var i = 0; i < groupNodeMaps.Count; i++)
@@ -622,8 +568,6 @@ namespace Atom.GraphProcessor.Editors
             {
                 for (var i = 0; i < groupVMs.Count; i++)
                     graph.RemoveGroup(groupVMs[i]);
-                for (var i = 0; i < placematVMs.Count; i++)
-                    graph.RemovePlacemat(placematVMs[i].ID);
                 for (var i = 0; i < noteVMs.Count; i++)
                     graph.RemoveNote(noteVMs[i].ID);
             }));
@@ -638,11 +582,6 @@ namespace Atom.GraphProcessor.Editors
             {
                 if (NoteViews.TryGetValue(noteVMs[i].ID, out var noteView))
                     AddToSelection(noteView);
-            }
-            for (var i = 0; i < placematVMs.Count; i++)
-            {
-                if (PlacematViews.TryGetValue(placematVMs[i].ID, out var placematView))
-                    AddToSelection(placematView);
             }
             for (var i = 0; i < groupVMs.Count; i++)
             {
@@ -677,9 +616,6 @@ namespace Atom.GraphProcessor.Editors
                         break;
                     case StickyNoteView noteView:
                         data.Notes.Add((StickyNote)CloneModel(noteView.ViewModel.Model));
-                        break;
-                    case PlacematView placematView:
-                        data.Placemats.Add((PlacematData)CloneModel(placematView.ViewModel.Model));
                         break;
                     case GroupView groupView:
                         selectedGroups.Add(groupView.ViewModel);
@@ -755,21 +691,6 @@ namespace Atom.GraphProcessor.Editors
             for (var i = 0; i < data.Groups.Count; i++)
             {
                 var p = data.Groups[i].position;
-                if (!has)
-                {
-                    has = true;
-                    minX = p.x;
-                    minY = p.y;
-                }
-                else
-                {
-                    if (p.x < minX) minX = p.x;
-                    if (p.y < minY) minY = p.y;
-                }
-            }
-            for (var i = 0; i < data.Placemats.Count; i++)
-            {
-                var p = data.Placemats[i].position;
                 if (!has)
                 {
                     has = true;

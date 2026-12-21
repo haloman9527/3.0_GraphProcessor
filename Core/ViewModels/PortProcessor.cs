@@ -21,6 +21,8 @@ using System.Collections.Generic;
 
 namespace Atom.GraphProcessor
 {
+    public enum PortValueMode { None, InputDefault, OutputConstant, OutputComputed }
+
     [ViewModel(typeof(BasePort))]
     public class PortProcessor : ViewModel, IGraphElementProcessor
     {
@@ -83,6 +85,31 @@ namespace Atom.GraphProcessor
             get => m_Model.portType == null ? typeof(object) : m_Model.portType;
             set => SetFieldValue(ref m_Model.portType, value, nameof(BasePort.portType));
         }
+
+        // 绑定只引用注册参数，实际值始终存储在节点模型上。
+        public PortValueMode ValueMode { get; private set; }
+        public string ParameterName { get; private set; }
+        public string DisplayName { get; private set; }
+        public bool IsExecution { get; protected set; }
+
+        public PortProcessor BindValue(PortValueMode mode, string parameter = null, string label = null)
+        {
+            if (Owner != null || IsExecution || ValueMode != PortValueMode.None)
+                throw new InvalidOperationException("请在添加数据端口前声明一次值绑定。");
+            bool input = mode == PortValueMode.InputDefault;
+            if ((!input && mode != PortValueMode.OutputConstant && mode != PortValueMode.OutputComputed) ||
+                input != Direction.IsInput() || (input && Capacity != BasePort.Capacity.Single))
+                throw new ArgumentException("默认值需要单连接输入，常量和计算结果需要输出端口。");
+            if (mode == PortValueMode.OutputComputed ? parameter != null : string.IsNullOrWhiteSpace(parameter))
+                throw new ArgumentException("可编辑端口必须指定参数，计算端口不能绑定可写参数。");
+            ValueMode = mode;
+            ParameterName = parameter;
+            DisplayName = label;
+            return this;
+        }
+
+        public GraphNodeRegistry.Parameter BoundParameter => ParameterName == null ? null :
+            (Owner?.Owner as IGraphProfile)?.Registry.Find(Owner.ModelType)?.Find(ParameterName);
 
         public bool HideLabel
         {

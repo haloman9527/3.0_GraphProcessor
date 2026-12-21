@@ -15,8 +15,8 @@ public abstract class BTBaseNodeProcessor : BaseNodeProcessor
 {
     public BTBaseNodeProcessor(BaseNode model) : base(model)
     {
-        AddPort(new PortProcessor(ConstValues.FLOW_IN_PORT_NAME, BasePort.Direction.Left, BasePort.Capacity.Multi));
-        AddPort(new PortProcessor(ConstValues.FLOW_OUT_PORT_NAME, BasePort.Direction.Right, BasePort.Capacity.Multi));
+        AddPort(new BlueprintPort(ConstValues.FLOW_IN_PORT_NAME, BasePort.Direction.Left, BasePort.Capacity.Multi, typeof(object), execution: true));
+        AddPort(new BlueprintPort(ConstValues.FLOW_OUT_PORT_NAME, BasePort.Direction.Right, BasePort.Capacity.Multi, typeof(object), execution: true));
     }
 
     protected abstract void Execute();

@@ -87,6 +87,7 @@ namespace Atom.GraphProcessor.Editors
         public void Init()
         {
             this.portName = ViewModel.Name;
+            if (ViewModel.DisplayName != null) PortLabel.text = ViewModel.DisplayName;
             RefreshPortDescription();
 
             if (ViewModel.HideLabel)
@@ -121,18 +122,20 @@ namespace Atom.GraphProcessor.Editors
 
         private VisualElement defaultField;
         private Button sourceButton;
+        private Label sourceLabel;
         private Action readDefault;
 
         private void InitBlueprint()
         {
-            var port = ViewModel as BlueprintPort;
-            bool execution = port?.IsExecution == true;
+            var port = ViewModel;
+            bool execution = port.IsExecution;
             AddToClassList(direction == Direction.Input ? "gp-in" : "gp-out");
             if (orientation == Orientation.Horizontal) AddToClassList("gp-horizontal");
             if (execution)
             {
                 AddToClassList("gp-exec");
-                Connector.generateVisualContent += DrawArrow;
+                // 图标独立于 GraphView 的连接器重绘，命中区域仍由连接器负责。
+                CapIcon.AddToClassList("gp-exec-arrow");
             }
             RegisterCallback<MouseDownEvent>(OnAltClick, TrickleDown.TrickleDown);
             if (orientation == Orientation.Horizontal)
@@ -144,22 +147,37 @@ namespace Atom.GraphProcessor.Editors
                 RegisterCallback<CustomStyleResolvedEvent>(_ => RefreshDefault());
             }
             ViewModel.OnConnectionChanged += RefreshDefault;
-            if (port?.DefaultParameter != null)
+            if (port.ValueMode == PortValueMode.OutputComputed)
+            {
+                var result = new Label { name = "Preview-" + port.Name };
+                result.AddToClassList("gp-result");
+                Add(result);
+                readDefault = () => GraphView.Context.Preview(port, result);
+                GraphView.Context.Session.Changed += RefreshValue;
+                readDefault();
+            }
+            if (port.ParameterName != null)
             {
                 var node = port.Owner;
-                var p = (GraphView.ViewModel as IGraphProfile)?.Registry.Find(node.ModelType)?.Find(port.DefaultParameter);
+                var p = port.BoundParameter;
                 if (p == null || p.ValueType != port.PortType)
                     throw new ArgumentException($"{node.Title}.{port.Name} 默认值绑定无效。");
-                defaultField = BlueprintFields.Create(GraphView.Context, node, p, port, true, out readDefault);
+                defaultField = PortFieldFactory.Create(GraphView.Context, node, p, port, true, out readDefault);
+                Add(defaultField);
+                GraphView.Context.Session.Changed += RefreshValue;
+            }
+            if (port.ValueMode == PortValueMode.InputDefault)
+            {
                 sourceButton = new Button(() =>
                 {
                     if (port.Connections.Count > 0) GraphView.Context.graphWindow.FocusNode(port.Connections[0].FromNodeID);
                 });
                 sourceButton.AddToClassList("gp-source");
+                sourceButton.Add(BlueprintArt.Glyph("path", 13, "#a1e5bd"));
+                sourceLabel = new Label { pickingMode = PickingMode.Ignore };
+                sourceButton.Add(sourceLabel);
                 sourceButton.RegisterCallback<MouseDownEvent>(e => e.StopPropagation());
-                Add(defaultField);
                 Add(sourceButton);
-                GraphView.Context.Session.Changed += RefreshValue;
             }
             RefreshDefault();
         }
@@ -183,21 +201,6 @@ namespace Atom.GraphProcessor.Editors
             GraphView.Context.Disconnect(ViewModel.Connections[0]);
         }
 
-        private void DrawArrow(MeshGenerationContext context)
-        {
-            var p = context.painter2D;
-            var center = Connector.contentRect.center;
-            p.fillColor = ViewModel.Connections.Count == 0 ? Color.gray : Color.white;
-            p.BeginPath();
-            p.MoveTo(center + new Vector2(-6, -6));
-            p.LineTo(center + new Vector2(0, -6));
-            p.LineTo(center + new Vector2(6, 0));
-            p.LineTo(center + new Vector2(0, 6));
-            p.LineTo(center + new Vector2(-6, 6));
-            p.ClosePath();
-            p.Fill();
-        }
-
         private void RefreshValue(GraphChangeSet change) => readDefault?.Invoke();
 
         private void RefreshDefault()
@@ -208,10 +211,10 @@ namespace Atom.GraphProcessor.Editors
             CapIconBG.style.borderTopColor = CapIconBG.style.borderBottomColor = portColor;
             CapIconBG.style.backgroundColor = used ? portColor : new Color(.14f, .16f, .18f);
             Connector.MarkDirtyRepaint();
-            if (defaultField == null) return;
+            if (sourceButton == null) return;
             defaultField.style.display = used ? DisplayStyle.None : DisplayStyle.Flex;
             sourceButton.style.display = used ? DisplayStyle.Flex : DisplayStyle.None;
-            sourceButton.text = used ? ViewModel.Connections[0].FromPort.Owner.Title : string.Empty;
+            sourceLabel.text = used ? ViewModel.Connections[0].FromPort.Owner.Title : string.Empty;
             readDefault();
         }
 
@@ -221,7 +224,8 @@ namespace Atom.GraphProcessor.Editors
             var capacityText = ViewModel.Capacity == BasePort.Capacity.Single ? "单连接" : "多连接";
             var typeName = ViewModel.PortType.Name;
             visualClass = "port-" + typeName;
-            tooltip = $"{ViewModel.Name} · {directionText} · {typeName} · {capacityText}";
+            var kind = ViewModel.IsExecution ? "执行" : "数据 · " + typeName;
+            tooltip = $"{ViewModel.Name} · {directionText} · {kind} · {capacityText}";
         }
 
         private void OnViewModelChanged(object sender, PropertyChangedEventArgs e)

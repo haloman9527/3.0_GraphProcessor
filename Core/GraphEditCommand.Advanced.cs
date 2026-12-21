@@ -32,7 +32,8 @@ namespace Atom.GraphProcessor
                     if (e.op == "layout")
                     {
                         if (e.value != null || e.parameter != null) throw new ArgumentException("layout 仅接受可选的 ids。");
-                        e.expanded = GraphLayout.Arrange(graph, e.ids?.Select(GraphTransaction.ParseId));
+                        e.expanded = GraphLayout.Arrange(graph, e.ids?.Select(GraphTransaction.ParseId), e.layoutSizes);
+                        e.layoutSizes = null;
                     }
                     else
                     {

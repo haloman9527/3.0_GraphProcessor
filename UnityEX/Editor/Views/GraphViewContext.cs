@@ -11,6 +11,17 @@ namespace Atom.GraphProcessor.Editors
         public ICommandService CommandService => Session;
         private readonly Dictionary<(BaseNodeProcessor,string), Action<object>> bindings = new Dictionary<(BaseNodeProcessor,string), Action<object>>();
         private bool outsideHistory;
+        private GraphEvaluationContext preview;
+
+        // 会话先开启新一轮，再由节点和检查器共用该轮计算缓存。
+        internal void Preview(PortProcessor output, UnityEngine.UIElements.Label label)
+        {
+            preview ??= GraphEvaluationContext.CreatePreview();
+            bool success = preview.TryPreview(output, out object value);
+            label.text = success ? Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture) : "—";
+            label.tooltip = success ? label.text : preview.LastError;
+            label.EnableInClassList("gp-error", !success);
+        }
 
         public GraphViewContext(BaseGraphWindow window, GraphEditSession session)
         {
@@ -34,6 +45,7 @@ namespace Atom.GraphProcessor.Editors
         }
         private void Refresh(GraphChangeSet change)
         {
+            preview?.BeginRound();
             foreach (var pair in new List<KeyValuePair<(BaseNodeProcessor,string), Action<object>>>(bindings))
             {
                 var (node, name) = pair.Key;

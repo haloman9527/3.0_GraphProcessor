@@ -18,6 +18,7 @@ namespace Atom.GraphProcessor
 
         private readonly HashSet<PortProcessor> m_Visiting = new HashSet<PortProcessor>();
         private readonly Dictionary<PortProcessor, object> m_Values = new Dictionary<PortProcessor, object>();
+        private readonly Dictionary<(BaseGraphProcessor, string), object> variables = new Dictionary<(BaseGraphProcessor, string), object>();
         private int m_Failures;
         private int m_ImpureReads;
 
@@ -44,10 +45,63 @@ namespace Atom.GraphProcessor
             Trace?.Clear();
             TraceTruncated = false;
             m_Values.Clear();
+            variables.Clear();
             m_Failures = 0;
             m_ImpureReads = 0;
             CacheHits = 0;
             LastError = null;
+        }
+
+        // 只向本轮求值上下文写入，编辑器预览与其他图实例不会观察到这些修改。
+        public object ReadVariable(BaseGraphProcessor graph, string id)
+        {
+            var variable = GraphVariables.Find(graph, id) ?? throw new ArgumentException("变量不存在。");
+            return variables.TryGetValue((graph, id), out var value) ? value : variable.Value;
+        }
+
+        public void SetInput(BaseGraphProcessor graph, string id, object value)
+        {
+            if (preview || m_Visiting.Count != 0) throw new InvalidOperationException("不能在预览或求值期间修改输入。");
+            var variable = GraphVariables.Find(graph, id)?.Copy() ?? throw new ArgumentException("变量不存在。");
+            if (variable.scope != VariableScope.Input && !variable.exposed) throw new ArgumentException("变量未对外开放。");
+            variable.Value = value;
+            variables[(graph, id)] = variable.Value;
+        }
+
+        // 各业务图自行决定 Set 节点的执行时机。未接入的流程图不会被强制改变执行顺序。
+        public bool TryWriteVariable(GraphVariableProcessor writer)
+        {
+            if (writer == null) throw new ArgumentNullException(nameof(writer));
+            var port = writer.Ports["Value"];
+            var graph = writer.Owner;
+            if (preview || m_Visiting.Count != 0 || graph == null || !writer.Reference.write ||
+                !graph.Nodes.TryGetValue(writer.ID, out var active) || writer != active ||
+                !GraphVariables.IsValidReference(graph, writer.Reference))
+                return Fail(port, "无效的变量写入目标");
+            if (!TryRead(port, out object value)) return false;
+            var definition = GraphVariables.Find(graph, writer.Reference.variableId).Copy();
+            try { definition.Value = value; }
+            catch (ArgumentException error) { return Fail(port, error.Message); }
+            variables[(graph, definition.id)] = definition.Value;
+            if (Trace != null) Record(port, "write", value);
+            return true;
+        }
+
+        private bool preview;
+
+        // 预览轮次只允许显式声明的纯输出，依赖链上同样禁止调用其他节点。
+        public static GraphEvaluationContext CreatePreview() => new GraphEvaluationContext { preview = true };
+
+        public bool TryPreview(PortProcessor output, out object value)
+        {
+            if (!preview || m_Visiting.Count != 0) throw new InvalidOperationException("需要独立的预览上下文。");
+            if (output == null) throw new ArgumentNullException(nameof(output));
+            LastError = null;
+            value = null;
+            if (output.Owner?.Owner?.HasUnresolvedIssues == true) return Fail(output, "图中有未解决的连接问题");
+            if (!CanRead<object>(output)) return Fail(output, "未提供预览取值接口");
+            try { return TryEvaluate(output, out value); }
+            catch (Exception error) { return Fail(output, error.Message); }
         }
 
         public bool TryRead<T>(PortProcessor port, out T value)
@@ -60,6 +114,18 @@ namespace Atom.GraphProcessor
                 LastError = null;
             if (port.Capacity == BasePort.Capacity.Single && port.Connections.Count > 1)
                 return Fail(port, "单连接端口存在多个来源");
+
+            if (port.Connections.Count == 0 && port.ValueMode == PortValueMode.InputDefault)
+            {
+                if (port.Owner?.Owner?.HasUnresolvedIssues == true) return Fail(port, "图中有未解决的连接问题");
+                var parameter = port.BoundParameter;
+                if (parameter == null || parameter.ValueType != port.PortType || !TryCast(parameter.Read(port.Owner.Model), out value))
+                    return Fail(port, "默认参数绑定无效");
+                if (value is float number && (float.IsNaN(number) || float.IsInfinity(number)))
+                    return Fail(port, "默认值必须是有限数值");
+                if (Trace != null) Record(port, "default", value);
+                return true;
+            }
 
             for (int i = 0; i < port.Connections.Count; i++)
             {
@@ -79,6 +145,10 @@ namespace Atom.GraphProcessor
         internal bool TryEvaluate<T>(PortProcessor source, out T value)
         {
             value = default;
+            if (preview && (source.IsExecution || (source.ValueMode != PortValueMode.OutputComputed && source.ValueMode != PortValueMode.OutputConstant)))
+                return Fail(source, "此输出未声明为可预览");
+            if (source.Owner is GraphVariableProcessor variable && !GraphVariables.IsValidReference(variable.Owner, variable.Reference))
+                return Fail(source, "变量引用无效");
             var cacheable = source is DataflowPort output && output.CachePerEvaluation && output.Direction.IsOutput();
             if (cacheable && m_Values.TryGetValue(source, out var cached))
             {
@@ -116,6 +186,8 @@ namespace Atom.GraphProcessor
                     return false;
                 }
 
+                if (preview && value is float number && (float.IsNaN(number) || float.IsInfinity(number)))
+                    return Fail(source, "计算结果超出有限浮点数范围");
                 if (m_ImpureReads == impureReads)
                     m_Values[source] = value;
                 if (Trace != null) Record(source, "evaluate", value);

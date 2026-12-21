@@ -34,8 +34,7 @@ public class SampleGraphWindow : BaseGraphWindow
     {
         base.BuildToolBar();
         tracePanel = null;
-        ToolbarLeft.Add(new ToolbarButton(ShowTrace) { text = "追踪", tooltip = "重新求值，点击记录定位节点" });
-        ToolbarLeft.Add(new ToolbarButton(Evaluate) { text = "求值", tooltip = "在同一轮内计算所有 Log 节点" });
+        ToolbarLeft.Add(new ToolbarButton(ShowTrace) { text = "追踪", tooltip = "运行一次，查看中间值、缓存复用和全部 Log 输出，点击记录定位节点" });
     }
 
     private void ShowTrace()
@@ -49,7 +48,7 @@ public class SampleGraphWindow : BaseGraphWindow
         if (run.trace != null)
             foreach (var step in run.trace)
             {
-                var action = step.action == "cache" ? "复用" : step.action == "error" ? "错误" : "计算";
+                var action = step.action == "cache" ? "复用" : step.action == "error" ? "错误" : step.action == "write" ? "写入" : "计算";
                 AddRow(step.node, $"{action}  #{step.node}  {step.port}  = {step.value}");
             }
         if (run.traceTruncated) list.Add(new Label("仅显示前 4096 条记录"));
@@ -70,20 +69,6 @@ public class SampleGraphWindow : BaseGraphWindow
             }) { text = label, tooltip = label };
             list.Add(row);
         }
-    }
-
-    private void Evaluate()
-    {
-        var run = MathWorkflow.Run((SampleGraphProcessor)GraphProcessor);
-        if (!run.report.IsValid)
-        {
-            var issue = run.report.issues[0];
-            ShowNotification(new GUIContent($"{issue.node} {issue.port} {issue.message}".Trim()));
-            return;
-        }
-        var results = run.outputs.ConvertAll(output => $"Log #{output.node} = {output.value}");
-        var message = string.Join("\n", results) + $"\n复用 {run.cacheHits} 次";
-        ShowNotification(new GUIContent(message));
     }
 }
 #endif

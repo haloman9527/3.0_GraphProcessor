@@ -68,6 +68,7 @@ namespace Atom.GraphProcessor
 
         public static GraphDocument Export(BaseGraphProcessor graph, IGraphProfile profile)
         {
+            if (graph.Model.variables.Count != 0) throw new NotSupportedException("v1 文档无法表示黑板变量，请保存原生图资产。");
             var report = profile.Validate(true);
             if (!report.IsValid) throw new InvalidOperationException(report.issues[0].message);
             var result = new GraphDocument { version = 1, kind = profile.Kind, nodes = new List<Node>(), connections = report.connections };

@@ -35,7 +35,7 @@
 #GraphToolbar ToolbarButton:hover, #GraphStatus Button:hover, .gp-head Button:hover { background-color: #414852; }
 #GraphToolbar ToolbarButton.gp-active { background-color: rgb(54, 91, 125); }
 #GraphStatus Button.gp-warning { color: rgb(255,200,122); }
-#GraphToolbar ToolbarButton:disabled { opacity: 0.45; }
+#GraphToolbar ToolbarButton:disabled { opacity: 0.33; }
 #GraphPath, #GraphStatus > Label { margin-left: 8px; color: rgb(202,202,202); }
 #GraphStatus { font-size: 11px; height: 24px; }
 #MainContainer, #GraphViewContainer { flex-grow: 1; min-height: 0; overflow: hidden; }
@@ -56,22 +56,12 @@
 .gp-panel Label { color: rgb(214,214,214); margin-top: 3px; margin-bottom: 3px; }
 .gp-head { border-bottom-width: 1px; border-bottom-color: rgb(65,65,65); padding-bottom: 4px; margin-bottom: 6px; }
 .gp-head > Label { -unity-font-style: bold; }
-#Blackboard, #ItemLibraryBody { left: 8px; height: 380px; }
+#Blackboard, #ItemLibraryBody { flex-grow: 1; min-height: 0; flex-basis: 0; }
 #MainContainer { flex-direction: row; background-color: #191c21; }
 #GraphViewContainer { flex-basis: 0; min-width: 0; }
-#InspectorView {
-    position: relative;
-    width: 302px;
-    max-width: 42%;
-    flex-shrink: 0;
-    background-color: #23262c;
-    border-left-width: 1px;
-    border-left-color: #101215;
-    color: #dfe5ee;
-    overflow: hidden;
-}
-#InspectorView .gp-head { height: 39px; background-color: #2c3037; padding: 0 10px 0 15px; margin: 0; border-bottom-color: #16191e; }
-#InspectorView .gp-head Button { font-size: 16px; background-color: transparent; color: #acb6c4; }
+.gp-sidebar { position: relative; flex-shrink: 0; min-height: 0; max-width: 40%; background-color: #24272d; color: #dfe5ee; overflow: hidden; }
+#InspectorView { width: 302px; border-left-width: 1px; border-left-color: #101216; }
+#InspectorPage { flex-grow: 1; flex-basis: 0; min-height: 0; }
 #InspectorHint { font-size: 11px; color: #9daebe; margin: 11px 15px 0 15px; }
 #InspectorBody { flex-grow: 1; flex-basis: 0; min-height: 0; padding: 0 12px 10px 12px; }
 #InspectorBody .gp-title { font-size: 15px; color: #f0f5ff; margin-bottom: 4px; }
@@ -104,3 +94,158 @@
 #ApplyEdit { background-color: rgb(45,99,150); color: white; }
 #ApplyEdit:hover { background-color: rgb(53,116,177); }
 #BatchFields { margin-bottom: 8px; border-bottom-width: 1px; border-bottom-color: rgb(75,75,75); padding-bottom: 8px; }
+
+#GraphToolbar { height: 46px; min-height: 46px; padding: 0 10px; background-color: #26292f; border-width: 0; border-bottom-width: 1px; border-bottom-color: #090b0e; flex-wrap: nowrap; }
+#GraphToolbar .unity-toolbar { align-items: center; height: 44px; flex-direction: row; margin: 0; padding: 0; }
+#ToolbarCenter { flex-basis: 0; flex-grow: 1; }
+#ToolbarLeft, #ToolbarRight { flex-grow: 0; }
+#GraphToolbar .bp-button, .bp-overlay .bp-button, .bp-related {
+    flex-direction: row; flex-shrink: 0; align-items: center; justify-content: center; margin: 0 2px; padding: 0;
+    height: 31px; background-color: transparent; background-image: none; border-radius: 5px; border-width: 0; color: #c5cbd5; font-size: 12px;
+}
+#GraphToolbar .bp-button Label, .bp-overlay .bp-button Label, .bp-related Label { margin: 0 0 0 7px; padding: 0; color: #e0e7f2; font-size: 12px; }
+#GraphToolbar #AtomMenu { margin: 0 2px; height: 31px; }
+#GraphToolbar #AtomMenu Label { font-size: 13px; -unity-font-style: bold; color: #eeeff2; letter-spacing: 0.5px; }
+#GraphToolbar .bp-button:hover, .bp-overlay .bp-button:hover, .bp-related:hover { background-color: rgba(255,255,255,0.07); }
+#GraphToolbar .bp-button.gp-active { background-color: #2d3b4b; }
+#GraphToolbar .bp-button.gp-active Label { color: #91c9ff; }
+#GraphToolbar .bp-button:hover Label, .bp-overlay .bp-button:hover Label, .bp-related:hover Label { color: white; }
+#GraphToolbar .bp-button:active, .bp-overlay .bp-button:active, .bp-related:active { background-color: #34475c; }
+#GraphToolbar #Undo, #GraphToolbar #Redo { width: 34px; height: 28px; }
+#GraphToolbar #InspectToggle { width: 77px; }
+#Breadcrumbs { width: auto; flex-grow: 0; margin: 0 2px; padding: 0 6px; }
+#GraphPath { flex-grow: 0; font-size: 13px; color: #a2abb9; margin: 0 0 0 8px; padding: 0; }
+.bp-separator { width: 1px; height: 19px; flex-shrink: 0; margin: 0 7px; background-color: #383d45; }
+.bp-overlay { position: absolute; left: 16px; background-color: #24282e; border-color: #444a53; border-width: 1px; border-radius: 7px; padding: 4px 2px; flex-direction: row; align-items: center; }
+#CanvasSearch { top: 15px; height: 41px; }
+#CanvasZoom { bottom: 14px; height: 40px; }
+#CanvasZoom .bp-button { height: 28px; }
+#CanvasZoom #ZoomValue { width: 42px; height: 30px; }
+#GraphPath { min-width: 0; }
+#CanvasSearch #SpaceKey { color: #949eac; font-size: 11px; letter-spacing: 1px; border-color: #535b68; border-width: 1px; border-radius: 3px; padding: 1px 4px; }
+#GraphStatus { height: 28px; background-color: #22262b; padding: 0 15px; border-top-width: 1px; border-top-color: #101216; }
+#GraphStatus #Diagnostics { background-color: transparent; color: #a1e5be; padding: 0; margin: 0; font-size: 11px; }
+#GraphStatus #Diagnostics.gp-warning { color: #ffc76b; }
+#GraphStatus #GraphHint { -unity-text-align: middle-right; color: #b7c6d9; margin-right: 10px; }
+#GraphStatus #GraphMode { flex-grow: 0; color: #aab4c0; }
+#NodeOutline { position: absolute; top: 70px; left: 16px; width: 255px; max-width: 96%; max-height: 88%; border-radius: 9px; border-width: 1px; border-color: #464c56; background-color: #24272d; overflow: hidden; }
+#NodeOutline.bp-docked { position: relative; top: 0; left: 0; width: auto; max-width: 100%; max-height: 100%; flex-grow: 1; flex-basis: 0; min-height: 0; border-radius: 0; border-width: 0; }
+#NodeOutline.bp-docked #OutlineHeader { display: none; }
+#NodeOutline.bp-docked #OutlineList { flex-grow: 1; }
+#OutlineHeader { flex-direction: row; align-items: center; padding: 0 11px; height: 41px; flex-shrink: 0; background-color: #2c3037; border-bottom-width: 1px; border-bottom-color: #14161a; cursor: move-arrow; }
+#OutlineHeader Label { margin: 0; padding: 0; font-size: 13px; color: #e4e7ed; -unity-font-style: bold; }
+#OutlineHeader #Grip { width: 15px; color: #a2adbc; }
+#OutlineHeader .bp-button { height: 25px; margin: 0 0 0 6px; padding: 0; border-width: 0; border-radius: 5px; align-items: center; justify-content: center; background-color: transparent; }
+#OutlineHeader .bp-button:hover, #HelpTitle .bp-button:hover { background-color: #404753; }
+#OutlineQuery { height: 32px; margin: 14px 15px 10px 15px; flex-shrink: 0; }
+#OutlineQuery .unity-base-field__input { margin: 0; padding: 0 7px; background-color: #191d23; border-width: 1px; border-radius: 4px; border-color: #4a505a; font-size: 12px; }
+#OutlineList { margin: 0 15px 14px 15px; min-height: 0; flex-shrink: 1; }
+#OutlineSnap { position: absolute; top: 0; bottom: 0; width: 255px; background-color: rgba(97,170,255,0.14); border-color: #80bcff; border-width: 2px; -unity-text-align: middle-center; color: white; }
+#HelpLayer { align-items: center; justify-content: center; background-color: rgba(0,0,0,0.55); }
+#HelpDialog { width: 490px; height: 419px; max-width: 95%; max-height: 95%; background-color: #24272d; border-radius: 9px; border-width: 1px; border-color: #464c56; padding: 22px; }
+#HelpTitle { flex-direction: row; align-items: center; height: 32px; flex-shrink: 0; }
+#HelpTitle Label { margin: 0; padding: 0; font-size: 15px; -unity-font-style: bold; color: #e4e7ed; }
+#HelpTitle .bp-button { height: 32px; margin: 0; border-width: 0; border-radius: 5px; padding: 0; background-color: transparent; }
+#HelpTitle .bp-button Label { font-size: 13px; -unity-font-style: normal; }
+#HelpDialog ScrollView { min-height: 0; flex-shrink: 1; }
+#HelpDialog ScrollView Label { white-space: normal; margin: 13px 0 0 0; padding: 0; font-size: 13px; color: #e4e7ed; -unity-paragraph-spacing: 4px; }
+#CanvasZoom #ExitFocus { height: 30px; }
+.bp-related { justify-content: flex-start; height: 33px; padding: 0 6px; margin: 0; }
+.bp-related .bp-kind { font-size: 11px; color: #9ca7b7; }
+.bp-narrow #GraphMode, .bp-narrow #GraphStatus .bp-separator,
+.bp-compact #Breadcrumbs, .bp-compact #GraphHint, .bp-compact #FocusGraph Label,
+.bp-small #OutlineToggle Label, .bp-small #GraphToolbar .bp-separator, .bp-short #SpaceKey, .bp-tiny .bp-overlay { display: none; }
+.bp-narrow #InspectorView { width: 272px; }
+.bp-compact #FocusGraph, .bp-small #OutlineToggle { max-width: 34px; }
+.bp-short #FindNode { max-width: 87px; }
+.bp-slim-toolbar #AtomMenu Label, .bp-small #InspectToggle Label, .bp-small #TraceGraph Label { display: none; }
+.bp-slim-toolbar #GraphToolbar #AtomMenu, .bp-small #GraphToolbar #InspectToggle, .bp-small #TraceGraph { max-width: 34px; }
+.bp-small #GraphToolbar { padding: 0 3px; }
+.bp-focus #GraphToolbar, .bp-focus #GraphStatus, .bp-focus #CanvasSearch { display: none; }
+
+#InspectorBody { padding: 0; }
+#InspectorSummary { flex-direction: row; align-items: center; height: 69px; }
+#InspectorIcon { width: 38px; height: 38px; background-color: #25344a; border-radius: 7px; align-items: center; justify-content: center; margin-right: 8px; }
+#SummaryTitle { color: #eff3fa; -unity-font-style: bold; font-size: 15px; margin: 0; padding: 0; }
+#SummaryMeta { color: #aab4c2; font-size: 12px; margin: 4px 0 0 0; padding: 0; }
+#InspectorBody .gp-section { flex-direction: row; align-items: center; padding: 14px 0 10px 0; height: 43px; margin: 14px -15px 0 -15px; padding-left: 15px; }
+#InspectorBody .bp-links { height: 41px; }
+#InspectorBody .bp-first { margin-top: 0; }
+#InspectorBody .gp-section Label { font-size: 12px; color: #ced4db; padding: 0; margin: 0 0 0 7px; }
+#InspectorBody .gp-section Button { border-width: 0; margin: 0; padding: 0; background-color: transparent; color: #b7c4d5; font-size: 12px; }
+#InspectorBody .unity-base-field { height: 26px; margin: 4px 0; padding: 0; }
+#InspectorBody .unity-base-field__label, #InspectorBody .gp-link > Label { width: 87px; padding: 0; margin: 0; font-size: 12px; color: #e4e7ed; -unity-text-align: middle-left; height: 26px; }
+#InspectorBody .bp-slot .unity-base-field__label, #InspectorBody .gp-link > Label { padding-left: 13px; }
+#PinDot { position: absolute; top: 13px; left: 0; width: 7px; height: 7px; border-radius: 4px; }
+#InspectorBody .gp-link { height: 30px; margin: 2px 0; }
+#InspectorBody .gp-link > Label { width: 87px; }
+#InspectorBody .gp-link Button:hover { background-color: #363e49; }
+#InspectorBody .gp-link .bp-socket { flex-direction: row; height: 30px; align-items: center; justify-content: space-between; border-width: 1px; border-color: #414c5a; background-color: #191d23; border-radius: 5px; flex-grow: 1; flex-basis: 0; }
+#InspectorBody .gp-link .bp-socket Button { background-color: transparent; border-width: 0; width: 27px; height: 25px; top: -1px; padding: 0; justify-content: center; }
+#InspectorBody .gp-link .bp-socket Button:hover { background-color: #363e49; }
+#InspectorBody .gp-link .bp-socket Button.gp-origin { height: 28px; top: 0; border-width: 0; padding-left: 6px; margin-right: 2px; justify-content: flex-start; }
+#InspectorBody .gp-link .bp-socket .gp-origin Label { margin: 0 0 0 6px; padding: 0; }
+#InspectorBody .gp-link .bp-socket Button Image { align-self: center; }
+#InspectorBody .gp-link Button { flex-direction: row; align-items: center; margin: 0; }
+#InspectorBody .gp-link Button.gp-origin Label { font-size: 12px; color: #a1cfff; margin-left: 6px; }
+#InspectorBody .gp-saved { margin: 0 0 0 87px; padding: 0; height: 21px; }
+#InspectorBody .unity-base-field__input { margin: 0; font-size: 12px; padding-left: 7px; }
+#InspectorBody .bp-toggle .unity-base-field__input, .port .gp-inline.bp-toggle .unity-base-field__input { background-color: transparent; padding: 0; border-width: 0; }
+.bp-toggle #unity-checkmark { width: 28px; height: 16px; border-radius: 9px; background-image: none; border-width: 0; background-color: #50565e; }
+.bp-toggle:checked #unity-checkmark { background-image: none; background-color: #457bc0; }
+.bp-toggle #SwitchThumb { position: absolute; left: 2px; top: 2px; background-color: white; border-radius: 6px; width: 12px; height: 12px; }
+.bp-toggle:checked #SwitchThumb { left: 14px; }
+#InspectorBody .atom-number .unity-base-field__input { padding-left: 24px; }
+.gp-result-row { flex-direction: row; align-items: center; height: 34px; }
+.gp-result-row > Label { min-width: 87px; margin: 0; padding: 0; color: #c4cbd5; }
+.gp-result-row .gp-result, .port .gp-result { color: #80e9a8; font-size: 13px; }
+.gp-result-row .gp-result.gp-error, .port .gp-result.gp-error { color: #ffae87; }
+
+#GraphWorkspace { width: 260px; border-right-width: 1px; border-right-color: #101216; }
+.gp-tabs, #VariableTools, .var-row, .var-scope, .var-handle { flex-direction: row; align-items: center; }
+.gp-tabs { height: 41px; flex-shrink: 0; border-bottom-width: 1px; border-bottom-color: #16181c; background-color: #202329; padding-right: 10px; }
+#Blackboard Button, #ItemLibraryBody Button, .gp-tabs Button { background-color: transparent; border-width: 0; color: #b2bccb; margin: 0; padding: 0 5px; border-radius: 4px; }
+#Blackboard Button:hover, #ItemLibraryBody Button:hover, .gp-tabs Button:hover, .var-row:hover { background-color: #303740; color: #edf2fb; }
+.gp-tabs .gp-page-tab { flex-grow: 1; flex-shrink: 1; flex-basis: 0; min-width: 0; height: 40px; flex-direction: row; align-items: center; justify-content: center; border-radius: 0; padding: 0 2px; }
+.gp-tabs .gp-page-tab Label { margin: 0 0 0 5px; padding: 0; color: #adb6c3; font-size: 12px; }
+.gp-tabs .gp-page-tab.current { border-bottom-width: 2px; border-bottom-color: #85bffc; background-color: #292e36; padding-top: 2px; }
+.gp-tabs .gp-page-tab.current Label { color: #edf3fa; -unity-font-style: bold; }
+.gp-tight .gp-page-tab Image { display: none; }
+.gp-tight .gp-page-tab Label { margin-left: 0; }
+.gp-tabs .gp-collapse { flex-grow: 0; width: 26px; height: 26px; margin: 0 2px; padding: 0; align-items: center; justify-content: center; }
+.gp-sidebar-grip { position: absolute; top: 0; bottom: 0; width: 4px; cursor: resize-horizontal; }
+#WorkspaceGrip { right: 0; }
+#InspectorGrip { left: 0; }
+.gp-sidebar-grip:hover { background-color: #5996cb; }
+#VariableTools { height: 46px; padding: 6px 9px; }
+#VariableTools Button { height: 27px; width: 27px; margin-left: 3px; }
+#VariableTools Button.current { background-color: #385472; }
+#VariableSearch, #VariableList, .var-handle, .var-name, .var-row TextField { flex-grow: 1; flex-basis: 0; min-width: 0; min-height: 0; }
+#VariableSearch { margin: 0; height: 27px; }
+#Blackboard .unity-base-field__input { min-width: 0; padding: 0 5px; margin: 0; border-radius: 4px; background-color: #191d23; border-width: 1px; border-color: #444a54; color: #e4e7ed; }
+#Blackboard Toggle .unity-base-field__input { border-width: 0; background-color: transparent; justify-content: flex-end; }
+#Blackboard .unity-base-field__input:focus { border-color: #84bbee; }
+#Blackboard .var-scope { height: 30px; flex-shrink: 0; padding: 0 14px; border-radius: 0; background-color: #292e35; border-top-width: 1px; border-top-color: #343940; }
+.var-scope Label { color: #cbd4df; -unity-font-style: bold; font-size: 12px; }
+.var-row { height: 34px; padding: 0 9px 0 13px; flex-shrink: 0; }
+.var-row.current { background-color: #34495f; }
+.var-row .unity-base-field { margin: 0 2px; height: 23px; padding: 0; min-width: 0; }
+.var-handle { height: 32px; cursor: move-arrow; }
+.var-name { color: #e4e7ed; overflow: hidden; text-overflow: ellipsis; margin: 0 6px 0 0; padding: 0; }
+.var-dot { width: 9px; height: 9px; border-radius: 5px; margin: 0 9px 0 1px; flex-shrink: 0; }
+#Blackboard .var-value.atom-number .unity-base-field__input { padding-left: 21px; padding-right: 2px; }
+#Blackboard .var-row .var-value { width: 76px; flex-basis: 76px; flex-grow: 0; }
+#Blackboard .var-count { width: 24px; color: #91badc; height: 24px; font-size: 11px; }
+#VariableStats, #VariableHint, .var-category { color: #9daabc; padding: 6px 13px; font-size: 11px; white-space: normal; }
+#VariableHint { padding: 14px; font-size: 12px; }
+#VariableStats { border-top-width: 1px; border-top-color: #17191c; height: 31px; }
+
+#ItemLibrarySearch, #NodePopupSearch { align-items: center; background-color: #191d23; border-color: #444a54; border-width: 1px; border-radius: 5px; padding-left: 6px; }
+#ItemLibrarySearch .unity-base-field__input, #NodePopupSearch .unity-base-field__input { height: 25px; background-color: transparent; border-width: 0; color: #e4e7ed; padding-left: 5px; }
+#NodeLibraryList .unity-collection-view__item:hover, #NodePopupResults .unity-collection-view__item:hover { background-color: #303740; }
+#NodeLibraryList .unity-collection-view__item:selected, #NodePopupResults .unity-collection-view__item:selected { background-color: #34495f; }
+#InspectorBody #DeleteVariable, #InspectorBody #OpenVariable { border-width: 1px; border-radius: 5px; background-color: #292f37; border-color: #444a54; color: #aacff4; margin: 12px 0 0 0; height: 28px; }
+#InspectorBody #DeleteVariable { background-color: #32292e; border-color: #574049; color: #f1a4aa; }
+#InspectorBody #DeleteVariable:hover { background-color: #51333a; }
+#InspectorBody #OpenVariable:hover { background-color: #354354; }
+#InspectorBody #VariableReadOnly .unity-base-field__input, #InspectorBody #VariableExposed .unity-base-field__input { background-color: transparent; border-width: 0; padding: 0; }

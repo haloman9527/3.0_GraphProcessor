@@ -16,6 +16,9 @@ namespace Atom.GraphProcessor.Editors
 
         internal void AddEditActions(ContextualMenuPopulateEvent evt)
         {
+            var hit = evt.target as VisualElement;
+            var port = (hit as BasePortView ?? hit?.GetFirstAncestorOfType<BasePortView>())?.ViewModel;
+            if (CanPromote(port)) evt.menu.AppendAction("提升为变量", _ => PromoteVariable(port));
             var selected = SelectedNodes();
             if (selected.Length > 1)
                 evt.menu.AppendAction($"布局所选节点 ({selected.Length})", _ => PreviewEdit("选区布局", new GraphEdit
@@ -26,7 +29,7 @@ namespace Atom.GraphProcessor.Editors
             if (node != null)
             {
                 foreach (var entry in profile.Registry.Entries)
-                    if (entry.ModelType != node.ModelType)
+                    if (entry.ModelType != typeof(GraphVariableNode) && entry.ModelType != node.ModelType)
                         evt.menu.AppendAction("替换节点/" + entry.Key, _ => PreviewEdit("替换节点", new GraphEdit
                             { op = "replace", id = GraphWorkflow.Id(node.ID), type = entry.Key }));
             }
@@ -34,6 +37,7 @@ namespace Atom.GraphProcessor.Editors
             bool matched = false;
             foreach (var entry in profile.Registry.Entries)
             {
+                if (entry.ModelType == typeof(GraphVariableNode)) continue;
                 var candidate = GraphView.CreateTemporaryNode(entry.ModelType);
                 if (candidate == null) continue;
                 foreach (var input in candidate.Ports.Values.Where(p => BaseGraphProcessor.ArePortsCompatible(edge.FromPort, p)))
@@ -158,6 +162,16 @@ namespace Atom.GraphProcessor.Editors
             }
         }
 
+        private static InternalVector2Int MeasureNode(BaseNodeView view)
+        {
+            // 使用未受画布缩放影响的本地尺寸，兼顾内容边框超出节点容器的情况。
+            int Pixels(float value) => value > 0 && !float.IsInfinity(value) ? Mathf.CeilToInt(value) : 0;
+            var box = view.layout;
+            var border = view.nodeBorder.layout;
+            return new InternalVector2Int(Math.Max(Pixels(box.width), Pixels(border.width)),
+                Math.Max(Pixels(box.height), Pixels(border.height)));
+        }
+
         internal void PreviewEdit(string title, GraphEdit edit)
         {
             ClosePreview();
@@ -185,6 +199,12 @@ namespace Atom.GraphProcessor.Editors
                 var before = GraphWorkflow.Inspect(graph);
                 if (!before.IsValid) { Report(before); return; }
                 edit = edit.Copy();
+                if (edit.op == "layout")
+                {
+                    var ids = edit.ids?.Select(GraphTransaction.ParseId) ?? GraphView.NodeViews.Keys;
+                    edit.layoutSizes = ids.Distinct().Where(GraphView.NodeViews.ContainsKey)
+                        .ToDictionary(id => id, id => MeasureNode(GraphView.NodeViews[id]));
+                }
                 var edits = new[] { edit };
                 var result = context.Session.Preview(edits);
                 if (result.Graph == null) { Report(result.Report); return; }

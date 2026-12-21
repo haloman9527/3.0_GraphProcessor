@@ -22,6 +22,13 @@ namespace Atom.GraphProcessor.Editors
 
         private void DispatchShortcut(KeyDownEvent evt)
         {
+            if (HandleLibraryShortcut(evt)) return;
+            if (helpLayer != null)
+            {
+                if (evt.keyCode == KeyCode.Escape || evt.keyCode == KeyCode.Return) CloseGraphHelp();
+                evt.StopImmediatePropagation();
+                return;
+            }
             if (context == null || evt.target is IMGUIContainer) return;
             if (previewPanel != null && evt.keyCode == KeyCode.Escape)
             {
@@ -29,11 +36,26 @@ namespace Atom.GraphProcessor.Editors
                 evt.StopImmediatePropagation();
                 return;
             }
+            if (evt.keyCode == KeyCode.Escape && evt.target is VisualElement grip && grip.ClassListContains("gp-scrub")) return;
+            if (evt.keyCode == KeyCode.Escape && (focused || outline?.style.display.value == DisplayStyle.Flex))
+            {
+                if (focused) ToggleFocus(); else ToggleOutline(false);
+                evt.StopImmediatePropagation();
+                return;
+            }
             for (var field = evt.target as VisualElement; field != null; field = field.parent)
-                if (field is TextElement || field.ClassListContains("unity-base-text-field")) return;
+                if (field is IMGUIContainer || field.ClassListContains("unity-base-text-field") || field.ClassListContains("gp-scrub")) return;
+            if (evt.keyCode == KeyCode.Tab && !evt.shiftKey) { ToggleFocus(); evt.StopImmediatePropagation(); return; }
+            if (evt.keyCode == KeyCode.F && !evt.ctrlKey && !evt.commandKey) { FitBlueprint(); evt.StopImmediatePropagation(); return; }
             if (evt.keyCode == KeyCode.Space && !evt.ctrlKey && !evt.commandKey && !evt.altKey)
             {
                 GraphView.OpenNodeMenu();
+                evt.StopImmediatePropagation();
+                return;
+            }
+            if (evt.keyCode == KeyCode.F && (evt.ctrlKey || evt.commandKey))
+            {
+                FindNode();
                 evt.StopImmediatePropagation();
                 return;
             }
@@ -72,11 +94,10 @@ namespace Atom.GraphProcessor.Editors
 
         protected virtual void BuildToolBar()
         {
-            Tool(ToolbarLeft, "+", "添加节点 (Space)", () => GraphView.OpenNodeMenu());
+            Tool(ToolbarLeft, "+", "添加节点", () => GraphView.OpenNodeMenu());
             Tool(ToolbarLeft, "保存", "保存当前图 (Ctrl+S)", Save);
             undoButton = Tool(ToolbarLeft, "撤销", "撤销 (Ctrl+Z)", () => NavigateHistory(false));
             redoButton = Tool(ToolbarLeft, "重做", "重做 (Ctrl+Y)", () => NavigateHistory(true));
-            Tool(ToolbarLeft, "全图", "显示所有节点", () => GraphView.FrameAll());
             Tool(ToolbarLeft, "差异", "比较资产与当前画布的节点、注册参数、位置和连线", CompareAsset)
                 .SetEnabled(GraphAsset != null);
             Tool(ToolbarLeft, "布局", "预览全图布局，右键可只排列选中节点", () => PreviewEdit("全图布局", new GraphEdit { op = "layout" }));
@@ -94,10 +115,11 @@ namespace Atom.GraphProcessor.Editors
                 var setting = GraphProcessorEditorSettings.ItemLibraryActive;
                 setting.Value = !setting.Value;
             });
-            boardToggle = Tool(ToolbarRight, "黑板", "查看当前会话变量", ToggleBlackboard);
+            boardToggle = Tool(ToolbarRight, "黑板", "管理图变量和运行时值", ToggleBlackboard);
             togInspector = Tool(ToolbarRight, "检查器", "查看和修改选择项", ToggleInspector);
             mapToggle = Tool(ToolbarRight, "地图", "切换小地图", () => GraphProcessorEditorSettings.MiniMapActive.Value = !GraphProcessorEditorSettings.MiniMapActive.Value);
             togSnap = Tool(ToolbarRight, "吸附", "切换网格吸附", () => GraphProcessorEditorSettings.GridSnapActive.Value = !GraphProcessorEditorSettings.GridSnapActive.Value);
+            BuildBlueprintToolbar();
             GraphProcessorEditorSettings.InspectorActive.OnValueChanged += OnInspectorActiveChanged;
             GraphProcessorEditorSettings.ItemLibraryActive.OnValueChanged += OnItemLibraryActiveChanged;
         }
@@ -109,7 +131,9 @@ namespace Atom.GraphProcessor.Editors
             counts = new Label();
             status.Add(diagnosticBadge);
             status.Add(counts);
-            status.Add(new Button(Reload) { text = "重新加载" });
+            status.Add(new Label("拖动端口接线　·　双击连线断开　·　左右拖动 ↔ 调值") { name = "GraphHint" });
+            status.Add(Separator());
+            status.Add(new Label("Unity 编辑器　/　Ctrl+S 保存") { name = "GraphMode" });
             problems = CreateOverlay("Issues", "图诊断", ToggleProblems);
             problems.style.display = DisplayStyle.None;
             RefreshStatus();
@@ -125,18 +149,20 @@ namespace Atom.GraphProcessor.Editors
             undoButton.tooltip = "撤销 (Ctrl+Z)  " + context.Session.UndoDescription;
             redoButton.tooltip = "重做 (Ctrl+Y)  " + context.Session.RedoDescription;
             var graph = GraphProcessor;
-            var zoom = Mathf.RoundToInt(graph.Zoom * 100);
+            var zoom = Mathf.RoundToInt((GraphView.panel == null ? graph.Zoom : CanvasScale) * 100);
             if (graph.Nodes.Count != lastNodes || graph.Connections.Count != lastEdges || zoom != lastZoom)
             {
                 lastNodes = graph.Nodes.Count;
                 lastEdges = graph.Connections.Count;
                 lastZoom = zoom;
-                counts.text = $"{lastNodes} 节点     {lastEdges} 连线     {lastZoom}%";
+                counts.text = $"{lastNodes} 节点　·　{lastEdges} 连线";
+                if (zoomText != null) zoomText.text = $"{lastZoom}%";
             }
             if (lastDiagnostics != graph.Diagnostics.Count)
             {
                 lastDiagnostics = graph.Diagnostics.Count;
-                diagnosticBadge.text = (graph.HasUnresolvedIssues ? "禁止覆盖 · " : "") + $"诊断 {lastDiagnostics}";
+                diagnosticBadge.text = lastDiagnostics == 0 && !graph.HasUnresolvedIssues ? "●  结构正常" :
+                    (graph.HasUnresolvedIssues ? "禁止覆盖 · " : "") + $"诊断 {lastDiagnostics}";
                 diagnosticBadge.EnableInClassList("gp-warning", lastDiagnostics > 0 || graph.HasUnresolvedIssues);
             }
         }
@@ -169,7 +195,9 @@ namespace Atom.GraphProcessor.Editors
             if (unityGraphOwner) path = unityGraphOwner.name + "  /  " + path;
             for (var ancestor = parentWindow; ancestor; ancestor = ancestor.parentWindow)
                 if (ancestor.UnityGraphAsset) path = ancestor.UnityGraphAsset.name + "  /  " + path;
-            breadcrumbPath.text = path + (hasUnsavedChanges ? " *" : "");
+            var doc = GraphProcessor as IBlueprintDocument;
+            var title = doc?.Breadcrumb?.TrimEnd().TrimEnd('/').TrimEnd() ?? path;
+            breadcrumbPath.text = title + (hasUnsavedChanges ? " •" : string.Empty);
             breadcrumbPath.tooltip = path;
             breadcrumbBackButton.style.display = parentWindow ? DisplayStyle.Flex : DisplayStyle.None;
         }
@@ -194,24 +222,40 @@ namespace Atom.GraphProcessor.Editors
 
         private void BuildOverlayFrames()
         {
-            inspectorView = CreatePanel("InspectorView", "检查器", ToggleInspector, GraphViewContainer.parent, "gp-inspector");
+            inspectorView = new VisualElement { name = "InspectorView" };
+            GraphViewContainer.parent.Add(inspectorView);
+            rightTabs = BuildTabStrip(inspectorView, true, () =>
+            {
+                if (outlineSide > 0) outlineActive = false;
+                GraphProcessorEditorSettings.InspectorActive.Value = false;
+                UpdatePanels();
+            });
+            inspectorTab = PanelTab("InspectorTab", "panel", "检查器", ShowInspectorPage);
+            rightTabs.Insert(0, inspectorTab);
+            inspectorPage = new VisualElement { name = "InspectorPage" };
+            inspectorView.Add(inspectorPage);
+            AddSidebarGrip(inspectorView, true);
             inspectorHint = new Label { name = "InspectorHint" };
-            InspectorView.Add(inspectorHint);
-            inspectorBody = new ScrollView { name = "InspectorBody" };
-            InspectorView.Add(inspectorBody);
-            itemLibraryBody = CreateOverlay("ItemLibraryBody", "Graph Item Library · 节点库",
-                () => GraphProcessorEditorSettings.ItemLibraryActive.Value = false);
+            inspectorPage.Add(inspectorHint);
+            inspectorBody = new ScrollView { name = "InspectorBody", horizontalScrollerVisibility = ScrollerVisibility.Hidden };
+            inspectorBody.contentContainer.style.paddingLeft = 15;
+            inspectorBody.contentContainer.style.paddingRight = 15;
+            inspectorPage.Add(inspectorBody);
         }
 
         private void ToggleInspector()
         {
+            if (outlineActive && outlineSide > 0) { ShowInspectorPage(); return; }
             var setting = GraphProcessorEditorSettings.InspectorActive;
             setting.Value = !setting.Value;
         }
 
         private void ToggleBlackboard()
         {
+            if (outlineSide < 0 && outlineActive && showBlackboard) { SelectBaseTab(-1); return; }
+            SelectBaseTab(-1);
             showBlackboard = !showBlackboard;
+            if (!showBlackboard) ClearVariableSelection(true);
             if (showBlackboard) GraphProcessorEditorSettings.ItemLibraryActive.Value = false;
             RefreshBlackboardList();
             UpdatePanels();
@@ -221,11 +265,17 @@ namespace Atom.GraphProcessor.Editors
         {
             UpdatePanels();
             if (active) RefreshInspectorPanel();
+            else
+            {
+                DisposeProperties();
+                inspectorBody?.Clear();
+            }
+            ReframeAfterLayout();
         }
 
         private void OnItemLibraryActiveChanged(bool active)
         {
-            if (active) showBlackboard = false;
+            if (active) { SelectBaseTab(-1); showBlackboard = false; ClearVariableSelection(true); }
             UpdatePanels();
             RefreshItemLibraryPanel();
             if (active) itemLibrarySearch?.Focus();
@@ -235,18 +285,20 @@ namespace Atom.GraphProcessor.Editors
         {
             if (blackboardFoldout == null) return;
             var library = GraphProcessorEditorSettings.ItemLibraryActive.Value && !showBlackboard;
-            var inspect = GraphProcessorEditorSettings.InspectorActive.Value;
-            togItemLibrary.EnableInClassList("gp-active", library);
-            togInspector.EnableInClassList("gp-active", inspect);
-            boardToggle.EnableInClassList("gp-active", showBlackboard);
-            blackboardFoldout.style.display = showBlackboard ? DisplayStyle.Flex : DisplayStyle.None;
-            itemLibraryBody.style.display = library ? DisplayStyle.Flex : DisplayStyle.None;
-            InspectorView.style.display = inspect ? DisplayStyle.Flex : DisplayStyle.None;
+            UpdateWorkspace(library);
         }
 
         protected virtual void AddNodeProperties(BaseNodeView node, VisualElement container)
         {
             var model = node.ViewModel.Model;
+            if (model is GraphVariableNode link)
+            {
+                var variable = FindVariable(link.variableId);
+                if (variable == null) { container.Add(new Label("引用的变量已丢失")); return; }
+                container.Add(new Label($"{variable.kind}   ·   {ScopeLabel(variable.scope)}"));
+                container.Add(new Button(() => { RevealVariable(variable); SelectVariable(variable.id); }) { text = "在黑板中编辑变量", name = "OpenVariable" });
+                return;
+            }
             var entry = (GraphProcessor as IGraphProfile)?.Registry.Find(model.GetType());
             if (entry != null)
             {
@@ -289,14 +341,14 @@ namespace Atom.GraphProcessor.Editors
 
         private void ClearPanels()
         {
+            ClearBlueprint();
             ClosePreview();
             statusUpdate?.Pause();
             lastNodes = lastEdges = lastZoom = lastDiagnostics = -1;
             status?.Clear();
             problems?.RemoveFromHierarchy();
             InspectorView?.RemoveFromHierarchy();
-            itemLibraryBody?.RemoveFromHierarchy();
-            blackboardFoldout?.RemoveFromHierarchy();
+            DisposeWorkspace();
             inspectorBody = null;
             inspectorView = null;
             itemLibraryBody = null;

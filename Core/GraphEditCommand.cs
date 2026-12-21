@@ -57,7 +57,7 @@ namespace Atom.GraphProcessor
                     Result.Report = GraphWorkflow.Inspect(graph, false);
                     if (registry != null)
                         foreach (var n in graph.Nodes.Values)
-                            if (registry.Find(n.ModelType) == null) Result.Report.Error("UnknownNode", "节点未注册。", GraphWorkflow.Id(n.ID));
+                            if (!(n.Model is GraphVariableNode) && registry.Find(n.ModelType) == null) Result.Report.Error("UnknownNode", "节点未注册。", GraphWorkflow.Id(n.ID));
                 }
                 if (!Result.Report.IsValid) return Reject();
                 for (index = 0; index < edits.Length; index++)
@@ -210,7 +210,12 @@ namespace Atom.GraphProcessor
                 if (node != null) { report.Error("DuplicateNode", "节点已存在。", edit.id); return; }
                 if (edit.preparedNode != null)
                 {
-                    if (edit.preparedNode.ID != id || registry != null && registry.Find(edit.preparedNode.ModelType) == null)
+                    if (edit.preparedNode.Model is GraphVariableNode reference && !GraphVariables.IsValidReference(graph, reference))
+                    {
+                        report.Error("InvalidVariable", "目标图中缺少兼容的变量，请先在黑板上创建。", edit.id);
+                        return;
+                    }
+                    if (edit.preparedNode.ID != id || registry != null && !(edit.preparedNode.Model is GraphVariableNode) && registry.Find(edit.preparedNode.ModelType) == null)
                     {
                         report.Error("UnknownNode", "节点类型未注册。", edit.id);
                         return;

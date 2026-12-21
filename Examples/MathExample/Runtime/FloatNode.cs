@@ -21,14 +21,18 @@ using Atom.GraphProcessor;
 
 [NodeTooltip("浮点数节点")]
 [NodeMenu("Float")]
+[System.Serializable, NodeTitleColor(.88f, .56f, .21f)]
 public class FloatNode : BaseNode
 {
     public float num;
 }
 
 [ViewModel(typeof(FloatNode))]
-public class FloatNodeProcessor : BaseNodeProcessor, IGetPortValue, IGetPortValue<float>
+public class FloatNodeProcessor : BaseNodeProcessor, IGetPortValue, IGetPortValue<float>, IBlueprintHeader
 {
+    public string Category => "常量";
+    public string IconName => "number";
+
     public FloatNode TModel { get; }
 
     public float Value
@@ -49,7 +53,7 @@ public class FloatNodeProcessor : BaseNodeProcessor, IGetPortValue, IGetPortValu
         AddPort(new DataflowPort(ConstValues.FLOW_OUT_PORT_NAME, BasePort.Direction.Right, BasePort.Capacity.Multi, typeof(float))
         {
             CachePerEvaluation = true
-        });
+        }.BindValue(PortValueMode.OutputConstant, "value", "Value"));
     }
 
     public object GetValue(string port)

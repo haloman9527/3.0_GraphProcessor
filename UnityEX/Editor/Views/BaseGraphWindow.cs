@@ -44,17 +44,7 @@ namespace Atom.GraphProcessor.Editors
         private VisualElement inspectorBody;
         private VisualElement itemLibraryBody;
         private Label inspectorHint;
-        private ListView itemLibraryList;
-        private TextField itemLibrarySearch;
-        private List<NodeMenuWindow.INodeEntry> itemLibraryEntries;
-        private List<NodeMenuWindow.INodeEntry> itemLibraryFiltered;
         private VisualElement blackboardFoldout;
-        private TextField blackboardKeyField;
-        private TextField blackboardValueField;
-        private Button blackboardSetButton;
-        private Button blackboardRemoveButton;
-        private ListView blackboardList;
-        private readonly List<KeyValuePair<string, object>> blackboardEntries = new List<KeyValuePair<string, object>>(64);
         [SerializeField] private BaseGraphWindow parentWindow;
         private VisualElement breadcrumbContainer;
         private Label breadcrumbPath;
@@ -112,8 +102,6 @@ namespace Atom.GraphProcessor.Editors
         protected virtual void OnDestroy()
         {
             EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
-            if (Selection.activeObject is ObjectInspector objectInspector && objectInspector.target is GraphElement)
-                Selection.activeObject = null;
             Clear();
         }
 
@@ -197,6 +185,7 @@ namespace Atom.GraphProcessor.Editors
 
             AfterLoad();
             BuildStatusBar();
+            BuildCanvasTools();
         }
 
         protected virtual void AfterLoad()
@@ -204,8 +193,6 @@ namespace Atom.GraphProcessor.Editors
             RefreshBreadcrumbs();
             BuildInspectorPanel();
             BuildItemLibraryPanel();
-            GraphView.graphViewChanged += OnGraphViewChangedRefreshInspector;
-            GraphView.RegisterCallback<MouseUpEvent>(OnGraphMouseUpRefreshInspector);
             RefreshInspectorPanel();
             RefreshItemLibraryPanel();
         }
@@ -228,11 +215,7 @@ namespace Atom.GraphProcessor.Editors
 
         public virtual void Clear()
         {
-            if (graphView != null)
-            {
-                graphView.graphViewChanged -= OnGraphViewChangedRefreshInspector;
-                graphView.UnregisterCallback<MouseUpEvent>(OnGraphMouseUpRefreshInspector);
-            }
+            CancelInspectorRefresh();
 
             context?.Dispose();
             ClearPanels();
@@ -258,15 +241,7 @@ namespace Atom.GraphProcessor.Editors
             togInspector = null;
             togItemLibrary = null;
             breadcrumbBackButton = null;
-            itemLibraryEntries = null;
-            itemLibraryFiltered = null;
             blackboardFoldout = null;
-            blackboardKeyField = null;
-            blackboardValueField = null;
-            blackboardSetButton = null;
-            blackboardRemoveButton = null;
-            blackboardList = null;
-            blackboardEntries.Clear();
             breadcrumbContainer = null;
             breadcrumbPath = null;
             diagnosticBadge = null;
@@ -428,7 +403,7 @@ namespace Atom.GraphProcessor.Editors
                 return "资产只读，请检查版本控制和写入权限。";
             if (GraphProcessor is IGraphProfile profile)
                 foreach (var node in GraphProcessor.Nodes.Values)
-                    if (profile.Registry.Find(node.ModelType) == null) return $"节点 {node.ID} 未在当前图注册，请检查资产类型。";
+                    if (!(node.Model is GraphVariableNode) && profile.Registry.Find(node.ModelType) == null) return $"节点 {node.ID} 未在当前图注册，请检查资产类型。";
             var validation = GraphProcessor.ValidateModel();
             return validation.HasIssues ? validation.Messages[0] : null;
         }
@@ -445,6 +420,7 @@ namespace Atom.GraphProcessor.Editors
             var snapshot = GraphProcessorEditorUtil.Clone(GraphProcessor.Model);
             if (snapshot.nodes.Count != GraphProcessor.Model.nodes.Count ||
                 snapshot.connections.Count != GraphProcessor.Model.connections.Count ||
+                snapshot.variables?.Count != GraphProcessor.Model.variables.Count ||
                 GraphValidationUtil.Validate(snapshot).HasIssues)
             {
                 EditorUtility.DisplayDialog("无法保存图", "序列化副本未通过校验，保留原资产。", "返回检查");
@@ -568,110 +544,51 @@ namespace Atom.GraphProcessor.Editors
             }
         }
 
-        private GraphViewChange OnGraphViewChangedRefreshInspector(GraphViewChange changes)
+        private IVisualElementScheduledItem inspectorRefresh;
+
+        internal void RequestInspectorRefresh(BaseGraphView source)
         {
-            RefreshInspectorPanel();
-            return changes;
+            // 框选、粘贴和切换节点会连续改变选择，等本轮操作结束后只构建一次属性面板。
+            if (source != GraphView || inspectorBody == null || inspectorRefresh != null) return;
+            if (!tracing && !GraphProcessorEditorSettings.InspectorActive.Value) return;
+            inspectorRefresh = rootVisualElement.schedule.Execute(() =>
+            {
+                inspectorRefresh = null;
+                if (source == GraphView) RefreshInspectorPanel();
+            });
         }
 
-        private void OnGraphMouseUpRefreshInspector(MouseUpEvent evt)
+        private void CancelInspectorRefresh()
         {
-            RefreshInspectorPanel();
+            inspectorRefresh?.Pause();
+            inspectorRefresh = null;
         }
 
         private void BuildInspectorPanel()
         {
             BuildOverlayFrames();
-            itemLibrarySearch = new TextField() { name = "ItemLibrarySearch", value = string.Empty };
-            itemLibrarySearch.label = "搜索";
-            itemLibrarySearch.RegisterValueChangedCallback(_ => RefreshItemLibraryPanel());
-            itemLibraryBody.Add(itemLibrarySearch);
-
-            itemLibraryList = new ListView();
-            itemLibraryList.style.flexGrow = 1;
-            itemLibraryList.virtualizationMethod = CollectionVirtualizationMethod.DynamicHeight;
-            itemLibraryList.selectionType = SelectionType.Single;
-            itemLibraryList.makeItem = () => new Label();
-            itemLibraryList.bindItem = (element, index) =>
-            {
-                if (element is Label label && itemLibraryFiltered != null && index >= 0 && index < itemLibraryFiltered.Count)
-                    label.text = itemLibraryFiltered[index].Path;
-            };
-            itemLibraryList.itemsChosen += _ =>
-            {
-                if (itemLibraryList.selectedIndex < 0 || itemLibraryFiltered == null || itemLibraryList.selectedIndex >= itemLibraryFiltered.Count)
-                    return;
-                GraphView?.CreateNodeFromLibraryEntry(itemLibraryFiltered[itemLibraryList.selectedIndex]);
-                RefreshInspectorPanel();
-            };
-            itemLibraryBody.Add(itemLibraryList);
-
-            blackboardFoldout = CreateOverlay("Blackboard", "黑板 · 会话变量", ToggleBlackboard);
-            blackboardFoldout.style.marginTop = 8;
-
-            blackboardKeyField = new TextField() { label = "变量" };
-            blackboardValueField = new TextField() { label = "值" };
-
-            var blackboardButtonsRow = new VisualElement();
-            blackboardButtonsRow.style.flexDirection = FlexDirection.Row;
-            blackboardButtonsRow.style.marginTop = 2;
-            blackboardButtonsRow.style.marginBottom = 4;
-
-            blackboardSetButton = new Button(OnSetBlackboardClicked) { text = "写入" };
-            blackboardSetButton.style.width = 64;
-            blackboardRemoveButton = new Button(OnRemoveBlackboardClicked) { text = "删除" };
-            blackboardRemoveButton.style.width = 72;
-            blackboardRemoveButton.style.marginLeft = 6;
-
-            blackboardButtonsRow.Add(blackboardSetButton);
-            blackboardButtonsRow.Add(blackboardRemoveButton);
-
-            blackboardList = new ListView();
-            blackboardList.style.flexGrow = 1;
-            blackboardList.style.height = 120;
-            blackboardList.virtualizationMethod = CollectionVirtualizationMethod.DynamicHeight;
-            blackboardList.selectionType = SelectionType.Single;
-            blackboardList.makeItem = () => new Label();
-            blackboardList.bindItem = (element, index) =>
-            {
-                if (!(element is Label label) || index < 0 || index >= blackboardEntries.Count)
-                    return;
-
-                var pair = blackboardEntries[index];
-                label.text = $"{pair.Key} = {pair.Value}";
-            };
-            blackboardList.selectionChanged += _ =>
-            {
-                var idx = blackboardList.selectedIndex;
-                if (idx < 0 || idx >= blackboardEntries.Count)
-                    return;
-                blackboardKeyField.value = blackboardEntries[idx].Key;
-                blackboardValueField.value = blackboardEntries[idx].Value?.ToString() ?? string.Empty;
-            };
-
-            blackboardFoldout.Add(blackboardKeyField);
-            blackboardFoldout.Add(blackboardValueField);
-            blackboardFoldout.Add(blackboardButtonsRow);
-            blackboardFoldout.Add(blackboardList);
-            blackboardFoldout.Add(new Label("仅当前会话有效，保存图不会写入变量。") { style = { whiteSpace = WhiteSpace.Normal } });
-            RefreshBlackboardList();
+            BuildWorkspace();
             UpdatePanels();
         }
 
         private void RefreshInspectorPanel()
         {
+            CancelInspectorRefresh();
+            if (GraphView != null) RefreshTrace();
             if (inspectorBody == null || GraphView == null || !GraphProcessorEditorSettings.InspectorActive.Value)
                 return;
 
             DisposeProperties();
             inspectorBody.Clear();
             var selectedCount = GraphView.selection.Count;
+            if (selectedCount != 0) ClearVariableSelection();
+            if (selectedCount == 0 && DrawVariableInspector()) return;
+            inspectorHint.style.display = selectedCount == 1 && GraphView.selection[0] is BaseNodeView ? DisplayStyle.None : DisplayStyle.Flex;
             inspectorHint.text = selectedCount == 0 ? "图概览" : $"已选择 {selectedCount} 项";
             RefreshBreadcrumbs();
             if (selectedCount == 0)
             {
                 var graphInfo = new Label($"节点  {GraphProcessor?.Model?.nodes?.Count ?? 0}\n连线  {GraphProcessor?.Model?.connections?.Count ?? 0}\n分组  {GraphProcessor?.Model?.groups?.Count ?? 0}\n便签  {GraphProcessor?.Model?.notes?.Count ?? 0}");
-                graphInfo.text += $"\n背景区域  {GraphProcessor?.Model?.placemats?.Count ?? 0}";
                 graphInfo.style.whiteSpace = WhiteSpace.Normal;
                 graphInfo.style.color = new Color(0.82f, 0.86f, 0.95f, 0.95f);
                 inspectorBody.Add(graphInfo);
@@ -706,6 +623,24 @@ namespace Atom.GraphProcessor.Editors
                 inspectorBody.Add(title);
                 if (item is BaseNodeView node)
                 {
+                    if (selectedCount == 1 && node.ViewModel is IBlueprintHeader header)
+                    {
+                        title.RemoveFromHierarchy();
+                        var summary = new VisualElement { name = "InspectorSummary" };
+                        var icon = new VisualElement { name = "InspectorIcon" };
+                        var glyph = BlueprintArt.Glyph(header.IconName, 23);
+                        glyph.tintColor = node.ViewModel.TitleColor.ToColor();
+                        icon.style.backgroundColor = Color.Lerp(BlueprintArt.ColorOf("#21242a"), glyph.tintColor, .15f);
+                        icon.Add(glyph);
+                        summary.Add(icon);
+                        var labels = new VisualElement();
+                        labels.Add(new Label(node.ViewModel.Title) { name = "SummaryTitle" });
+                        labels.Add(new Label($"{header.Category}　·　#{node.ViewModel.ID:000}") { name = "SummaryMeta" });
+                        summary.Add(labels);
+                        inspectorBody.Add(summary);
+                        AddNodeProperties(node, inspectorBody);
+                        continue;
+                    }
                     title.text = node.ViewModel.Title;
                     title.AddToClassList("gp-title");
                     var meta = new Label($"{node.ViewModel.ModelType.Name}   ·   #{node.ViewModel.ID}");
@@ -714,152 +649,43 @@ namespace Atom.GraphProcessor.Editors
                     if (selectedCount == 1) AddNodeProperties(node, inspectorBody);
                 }
                 else if (item is GroupView group)
-                    inspectorBody.Add(new Label(group.ViewModel.GroupName));
+                {
+                    title.text = group.ViewModel.GroupName;
+                    inspectorBody.Add(new Label($"成员节点  {group.ViewModel.Nodes.Count}"));
+                    if (selectedCount == 1) AddGroupSizeFields(group);
+                }
                 else if (item is StickyNoteView note)
                     inspectorBody.Add(new Label(note.ViewModel.Title));
-                else if (item is PlacematView placemat)
-                    inspectorBody.Add(new Label($"{placemat.ViewModel.Title} [{placemat.ViewModel.Size.x}x{placemat.ViewModel.Size.y}]"));
                 else if (item is BaseConnectionView connection)
                     inspectorBody.Add(new Label($"{connection.ViewModel.FromNodeID}:{connection.ViewModel.FromPortName} -> {connection.ViewModel.ToNodeID}:{connection.ViewModel.ToPortName}"));
             }
 
         }
 
-        private void OnSetBlackboardClicked()
+        private void AddGroupSizeFields(GroupView group)
         {
-            if (GraphProcessor?.Blackboard == null)
-                return;
-
-            var key = blackboardKeyField?.value?.Trim();
-            if (string.IsNullOrEmpty(key))
-                return;
-
-            var oldExists = GraphProcessor.Blackboard.TryGet(key, out object oldValue);
-            object newValue = blackboardValueField?.value ?? string.Empty;
-            if (oldExists && oldValue != null && !(oldValue is string))
+            var model = group.ViewModel;
+            var manual = new Toggle("手动尺寸") { name = "ManualGroupSize", value = model.ManualSize };
+            var size = new Vector2IntField("宽度 / 高度") { name = "GroupSize", value = new Vector2Int(model.Size.x, model.Size.y) };
+            size.SetEnabled(model.ManualSize);
+            manual.RegisterValueChangedCallback(evt =>
             {
-                var type = oldValue.GetType();
-                if (!type.IsPrimitive || type == typeof(IntPtr) || type == typeof(UIntPtr))
-                {
-                    ShowNotification(new GUIContent("此类型仅支持查看"));
-                    return;
-                }
-                try { newValue = Convert.ChangeType(newValue, type); }
-                catch (Exception e) when (e is FormatException || e is OverflowException || e is InvalidCastException)
-                {
-                    ShowNotification(new GUIContent($"请输入有效的 {type.Name} 值"));
-                    return;
-                }
-            }
-            if (oldExists && Equals(oldValue, newValue))
-                return;
-
-            context?.Do(() =>
-            {
-                GraphProcessor.Blackboard.Set(key, newValue);
-            }, () =>
-            {
-                if (oldExists)
-                    GraphProcessor.Blackboard.Set(key, oldValue);
-                else
-                    GraphProcessor.Blackboard.Remove(key);
+                var rect = group.GetPosition();
+                var dimensions = evt.newValue && rect.width > 0 && rect.height > 0
+                    ? rect.size.ToInternalVector2Int() : model.Size;
+                group.SetBounds(dimensions, evt.newValue);
+                size.SetValueWithoutNotify(new Vector2Int(model.Size.x, model.Size.y));
+                size.SetEnabled(evt.newValue);
             });
-
-            RefreshBlackboardList();
-            RefreshInspectorPanel();
-        }
-
-        private void OnRemoveBlackboardClicked()
-        {
-            if (GraphProcessor?.Blackboard == null)
-                return;
-
-            var key = blackboardKeyField?.value?.Trim();
-            if (string.IsNullOrEmpty(key))
-                return;
-
-            if (!GraphProcessor.Blackboard.TryGet(key, out object oldValue))
-                return;
-
-            context?.Do(() =>
+            size.RegisterValueChangedCallback(evt =>
             {
-                GraphProcessor.Blackboard.Remove(key);
-            }, () =>
-            {
-                GraphProcessor.Blackboard.Set(key, oldValue);
+                if (!model.ManualSize) return;
+                var dimensions = new InternalVector2Int(Mathf.Max(1, evt.newValue.x), Mathf.Max(1, evt.newValue.y));
+                group.SetBounds(dimensions, true);
+                size.SetValueWithoutNotify(new Vector2Int(dimensions.x, dimensions.y));
             });
-
-            RefreshBlackboardList();
-            RefreshInspectorPanel();
-        }
-
-        private void RefreshBlackboardList()
-        {
-            if (blackboardList == null)
-                return;
-
-            blackboardEntries.Clear();
-            var blackboardRaw = GraphProcessor?.Blackboard?.Blackboard;
-            if (blackboardRaw != null)
-            {
-                foreach (var pair in blackboardRaw.EnumerateValues())
-                {
-                    blackboardEntries.Add(new KeyValuePair<string, object>(pair.Key, pair.Value));
-                }
-
-                blackboardEntries.Sort((a, b) => string.Compare(a.Key, b.Key, StringComparison.Ordinal));
-            }
-
-            blackboardList.itemsSource = blackboardEntries;
-            blackboardList.Rebuild();
-        }
-
-        private void BuildItemLibraryPanel()
-        {
-            itemLibraryEntries = GraphView?.CollectNodeMenuEntries() ?? new List<NodeMenuWindow.INodeEntry>();
-            itemLibraryFiltered = new List<NodeMenuWindow.INodeEntry>(itemLibraryEntries);
-            if (itemLibraryList != null)
-            {
-                itemLibraryList.itemsSource = itemLibraryFiltered;
-                itemLibraryList.Rebuild();
-            }
-        }
-
-        private void RefreshItemLibraryPanel()
-        {
-            if (itemLibraryBody == null)
-                return;
-
-            var showLibrary = GraphProcessorEditorSettings.ItemLibraryActive.Value && !showBlackboard;
-            itemLibraryBody.style.display = showLibrary ? DisplayStyle.Flex : DisplayStyle.None;
-            if (!showLibrary)
-                return;
-
-            if (itemLibraryEntries == null)
-                BuildItemLibraryPanel();
-
-            itemLibraryFiltered.Clear();
-            var query = itemLibrarySearch?.value;
-            if (string.IsNullOrWhiteSpace(query))
-            {
-                itemLibraryFiltered.AddRange(itemLibraryEntries);
-            }
-            else
-            {
-                query = query.Trim();
-                for (var i = 0; i < itemLibraryEntries.Count; i++)
-                {
-                    var entry = itemLibraryEntries[i];
-                    if (entry.Path?.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        entry.NodeType?.Name.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0)
-                        itemLibraryFiltered.Add(entry);
-                }
-            }
-
-            itemLibraryList.itemsSource = itemLibraryFiltered;
-            itemLibraryList.Rebuild();
-
-            RefreshBreadcrumbs();
+            inspectorBody.Add(manual);
+            inspectorBody.Add(size);
         }
 
         private List<IGraphAsset> CollectSelectedSubgraphAssets()

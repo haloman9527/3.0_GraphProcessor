@@ -84,14 +84,6 @@ namespace Atom.GraphProcessor
                         note.Size = pair.Value.size.ToInternalVector2Int();
                         break;
                     }
-                    case PlacematProcessor placemat:
-                    {
-                        var rect = new Rect(placemat.Position.ToVector2(), placemat.Size.ToVector2());
-                        oldPos[pair.Key] = rect;
-                        placemat.Position = pair.Value.position.ToInternalVector2Int();
-                        placemat.Size = pair.Value.size.ToInternalVector2Int();
-                        break;
-                    }
                     default:
                     {
                         var rect = new Rect(pair.Key.Position.ToVector2(), Vector2.zero);
@@ -115,12 +107,6 @@ namespace Atom.GraphProcessor
                     {
                         note.Position = pair.Value.position.ToInternalVector2Int();
                         note.Size = pair.Value.size.ToInternalVector2Int();
-                        break;
-                    }
-                    case PlacematProcessor placemat:
-                    {
-                        placemat.Position = pair.Value.position.ToInternalVector2Int();
-                        placemat.Size = pair.Value.size.ToInternalVector2Int();
                         break;
                     }
                     default:
@@ -155,9 +141,6 @@ namespace Atom.GraphProcessor
                         break;
                     case StickyNoteProcessor note:
                         group.Add(new CommandService.ActionCommand(() => graph.RemoveNote(note.ID), () => graph.AddNote(note)));
-                        break;
-                    case PlacematProcessor mat:
-                        group.Add(new CommandService.ActionCommand(() => graph.RemovePlacemat(mat.ID), () => graph.AddPlacemat(mat)));
                         break;
                     case BaseConnectionProcessor edge when edge.Owner == graph:
                         edits.Add(GraphEdit.Unlink(edge));
@@ -258,9 +241,12 @@ namespace Atom.GraphProcessor
 
     public class RemoveFromGroupCommand : ICommand
     {
-        private BaseGraphProcessor graph;
-        private GroupProcessor group;
-        private BaseNodeProcessor[] nodes;
+        private readonly BaseGraphProcessor graph;
+        private readonly GroupProcessor group;
+        private readonly BaseNodeProcessor[] nodes;
+        private readonly List<(GroupProcessor group, BaseNodeProcessor node, int index)> removed = new();
+
+        public RemoveFromGroupCommand(BaseGraphProcessor graph, BaseNodeProcessor[] nodes) : this(graph, null, nodes) { }
 
         public RemoveFromGroupCommand(BaseGraphProcessor graph, GroupProcessor group, BaseNodeProcessor[] nodes)
         {
@@ -269,26 +255,29 @@ namespace Atom.GraphProcessor
             this.nodes = nodes;
         }
 
-        public string Description { get; }
+        public string Description => "移出分组";
 
         public CommandResult Execute()
         {
+            removed.Clear();
             foreach (var node in nodes)
             {
+                if (!graph.Nodes.TryGetValue(node.ID, out var active) || active != node ||
+                    !graph.Groups.NodeGroupMap.TryGetValue(node.ID, out var owner) || group != null && owner != group) continue;
+                removed.Add((owner, node, owner.Model.nodes.IndexOf(node.ID)));
                 graph.Groups.RemoveNodeFromGroup(node);
             }
-
             return CommandResult.Success();
         }
 
-
         public CommandResult Undo()
         {
-            foreach (var node in nodes)
+            // 索引在每次移除前记录，倒序插回可恢复多个分组各自的原始顺序。
+            for (int i = removed.Count - 1; i >= 0; i--)
             {
-                graph.Groups.AddNodeToGroup(group, node);
+                var entry = removed[i];
+                graph.Groups.InsertNode(entry.group, entry.node, entry.index);
             }
-
             return CommandResult.Success();
         }
     }

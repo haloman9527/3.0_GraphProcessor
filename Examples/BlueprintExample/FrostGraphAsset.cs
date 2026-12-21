@@ -29,12 +29,12 @@ namespace Atom.GraphProcessor.Examples
             }
             void Wire(long from, string output, long to, string input) => graph.connections.Add(
                 new BaseConnection { fromNode = from, fromPort = output, toNode = to, toPort = input });
-            Place(new CastSkill(), 32, 88);
-            Place(new QueryArea(), 324, 66);
-            Place(new SkillScale(), 32, 418);
-            Place(new DistanceFalloff(), 324, 373);
-            Place(new ApplyDamage(), 628, 89);
-            Place(new FreezeTarget(), 944, 124);
+            Place(new CastSkill(), 27, 74);
+            Place(new QueryArea(), 307, 55);
+            Place(new SkillScale(), 29, 408);
+            Place(new DistanceFalloff(), 307, 364);
+            Place(new ApplyDamage(), 596, 79);
+            Place(new FreezeTarget(), 886, 114);
             Wire(1, "触发", 2, "执行");
             Wire(1, "中心点", 2, "中心点");
             Wire(2, "完成", 5, "执行");
@@ -48,55 +48,77 @@ namespace Atom.GraphProcessor.Examples
     }
 
     [Serializable, NodeMenu("事件/施放技能"), NodeTitle("施放技能"), NodeTitleColor(.91f,.26f,.32f)]
-    public sealed class CastSkill : BaseNode { public float cooldown = 8, windup = .3f; }
+    public sealed class CastSkill : BaseNode { public string mode = "立即施放"; public float cooldown = 8, windup = .3f; }
     [Serializable, NodeMenu("函数/范围查询"), NodeTitle("范围查询"), NodeTitleColor(.22f,.53f,.86f)]
-    public sealed class QueryArea : BaseNode { public float radius = 6; public bool excludeSelf = true; public int limit = 8; }
+    public sealed class QueryArea : BaseNode { public string filter = "仅敌方"; public float radius = 6; public bool excludeSelf = true; public int limit = 8; }
     [Serializable, NodeMenu("变量/技能系数"), NodeTitle("技能系数"), NodeTitleColor(.88f,.56f,.21f)]
-    public sealed class SkillScale : BaseNode { public float amount = 120, growth = 1.2f; }
+    public sealed class SkillScale : BaseNode { public string source = "技能配置"; public float amount = 120, growth = 1.2f; }
     [Serializable, NodeMenu("计算/距离衰减"), NodeTitle("距离衰减"), NodeTitleColor(.21f,.64f,.44f)]
-    public sealed class DistanceFalloff : BaseNode { public float minimum = .4f, range = 10; }
+    public sealed class DistanceFalloff : BaseNode { public string curve = "平滑衰减"; public float minimum = .4f, range = 10; }
     [Serializable, NodeMenu("函数/造成伤害"), NodeTitle("造成伤害"), NodeTitleColor(.22f,.53f,.86f)]
     public sealed class ApplyDamage : BaseNode
-    {
+    { public string resist = "常规抗性";
         public float amount = 100, criticalMultiplier = 1.5f, cap = 1000;
         public string element = "冰霜";
         public bool critical = true;
     }
     [Serializable, NodeMenu("状态/附加冰冻"), NodeTitle("附加冰冻"), NodeTitleColor(.58f,.38f,.82f)]
-    public sealed class FreezeTarget : BaseNode { public float duration = 2.5f; public bool stack; public int maxStacks = 3; }
+    public sealed class FreezeTarget : BaseNode { public string policy = "刷新时间"; public float duration = 2.5f; public bool stack; public int maxStacks = 3; }
 
     [ViewModel(typeof(FrostGraph))]
-    public sealed class FrostGraphProcessor : BaseGraphProcessor, IGraphProfile, IGraphExporter
+    public sealed class FrostGraphProcessor : BaseGraphProcessor, IGraphProfile, IGraphExporter, IBlueprintDocument
     {
         public FrostGraphProcessor(FrostGraph graph) : base(graph) { }
         public string Kind => "frost";
+        public string DisplayName => "冰霜新星";
+        public string Subtitle => "Frost Nova";
+        public string Breadcrumb => "技能库　/　冰霜新星　/　";
+        public string TabIcon => "ice";
+        public long InitialSelection => 5;
+        public BaseGraph CreateExample() => FrostGraph.Example();
+        public string[] Options(string name) => name switch
+        {
+            "mode" => new[] { "立即施放", "引导施放" },
+            "filter" => new[] { "仅敌方", "所有单位", "仅友方" },
+            "source" => new[] { "角色属性", "技能配置", "固定倍率" },
+            "curve" => new[] { "平滑衰减", "线性衰减", "恒定" },
+            "resist" => new[] { "常规抗性", "无视抗性", "仅护盾" },
+            "policy" => new[] { "刷新时间", "叠加时长", "取较大值" },
+            _ => null
+        };
         public GraphNodeRegistry Registry => Definitions;
         public GraphReport Validate(bool includeTopology) => GraphWorkflow.Inspect(this, includeTopology);
         public object ExportDocument() => GraphDocument.Export(this, this);
         private static readonly GraphNodeRegistry Definitions = new GraphNodeRegistry()
             .Register<CastSkill>("cast",
                 P.Bind<CastSkill,float>("cooldown", "冷却时间", n => n.cooldown, (n,v) => n.cooldown = v),
-                P.Bind<CastSkill,float>("windup", "施放前摇", n => n.windup, (n,v) => n.windup = v))
+                P.Bind<CastSkill,string>("mode", "施放模式", n => n.mode, (n,v) => n.mode = v),
+                P.Bind<CastSkill,float>("windup", "前摇 / 秒", n => n.windup, (n,v) => n.windup = v))
             .Register<QueryArea>("query",
                 P.Bind<QueryArea,float>("radius", "半径", n => n.radius, (n,v) => n.radius = v),
                 P.Bind<QueryArea,bool>("excludeSelf", "排除自身", n => n.excludeSelf, (n,v) => n.excludeSelf = v),
+                P.Bind<QueryArea,string>("filter", "筛选规则", n => n.filter, (n,v) => n.filter = v),
                 P.Bind<QueryArea,int>("limit", "目标上限", n => n.limit, (n,v) => n.limit = v))
             .Register<SkillScale>("scale",
                 P.Bind<SkillScale,float>("amount", "基础值", n => n.amount, (n,v) => n.amount = v),
-                P.Bind<SkillScale,float>("growth", "成长系数", n => n.growth, (n,v) => n.growth = v))
+                P.Bind<SkillScale,string>("source", "来源策略", n => n.source, (n,v) => n.source = v),
+                P.Bind<SkillScale,float>("growth", "成长倍率", n => n.growth, (n,v) => n.growth = v))
             .Register<DistanceFalloff>("falloff",
                 P.Bind<DistanceFalloff,float>("minimum", "下限倍率", n => n.minimum, (n,v) => n.minimum = v),
-                P.Bind<DistanceFalloff,float>("range", "衰减距离", n => n.range, (n,v) => n.range = v))
+                P.Bind<DistanceFalloff,string>("curve", "曲线类型", n => n.curve, (n,v) => n.curve = v),
+                P.Bind<DistanceFalloff,float>("range", "影响距离", n => n.range, (n,v) => n.range = v))
             .Register<ApplyDamage>("damage",
                 P.Bind<ApplyDamage,float>("amount", "伤害量", n => n.amount, (n,v) => n.amount = v),
                 P.Bind<ApplyDamage,string>("element", "伤害类型", n => n.element, (n,v) => n.element = v),
                 P.Bind<ApplyDamage,bool>("critical", "允许暴击", n => n.critical, (n,v) => n.critical = v),
                 P.Bind<ApplyDamage,float>("criticalMultiplier", "暴击倍率", n => n.criticalMultiplier, (n,v) => n.criticalMultiplier = v),
+                P.Bind<ApplyDamage,string>("resist", "抗性处理", n => n.resist, (n,v) => n.resist = v),
                 P.Bind<ApplyDamage,float>("cap", "伤害上限", n => n.cap, (n,v) => n.cap = v))
             .Register<FreezeTarget>("freeze",
                 P.Bind<FreezeTarget,float>("duration", "持续时间", n => n.duration, (n,v) => n.duration = v),
                 P.Bind<FreezeTarget,bool>("stack", "可叠加", n => n.stack, (n,v) => n.stack = v),
-                P.Bind<FreezeTarget,int>("maxStacks", "叠加上限", n => n.maxStacks, (n,v) => n.maxStacks = v));
+                P.Bind<FreezeTarget,string>("policy", "重复施加", n => n.policy, (n,v) => n.policy = v),
+                P.Bind<FreezeTarget,int>("maxStacks", "最大层数", n => n.maxStacks, (n,v) => n.maxStacks = v));
     }
 
     // 示例只描述技能图的编辑结构。执行流和目标组使用独立类型，避免误连数据线。
@@ -119,13 +141,13 @@ namespace Atom.GraphProcessor.Examples
     [ViewModel(typeof(CastSkill))]
     public sealed class CastProcessor : FrostNodeProcessor
     {
-        public CastProcessor(CastSkill n) : base(n, "事件", "d_PlayButton")
+        public CastProcessor(CastSkill n) : base(n, "事件", "bolt")
         { Output<Signal>("触发"); Output<Vector3>("中心点"); Input<float>("冷却时间", "cooldown"); }
     }
     [ViewModel(typeof(QueryArea))]
     public sealed class AreaProcessor : FrostNodeProcessor
     {
-        public AreaProcessor(QueryArea n) : base(n, "函数", "d_Search Icon")
+        public AreaProcessor(QueryArea n) : base(n, "函数", "target")
         {
             Input<Signal>("执行"); Output<Signal>("完成"); Input<Vector3>("中心点"); Output<Targets>("目标组");
             Input<float>("半径", "radius"); Input<bool>("排除自身", "excludeSelf");
@@ -134,29 +156,29 @@ namespace Atom.GraphProcessor.Examples
     [ViewModel(typeof(SkillScale))]
     public sealed class ScaleProcessor : FrostNodeProcessor
     {
-        public ScaleProcessor(SkillScale n) : base(n, "变量", "d_ScriptableObject Icon")
+        public ScaleProcessor(SkillScale n) : base(n, "变量", "number")
         { Output<float>("数值"); Input<float>("基础值", "amount"); }
     }
     [ViewModel(typeof(DistanceFalloff))]
     public sealed class FalloffProcessor : FrostNodeProcessor
     {
-        public FalloffProcessor(DistanceFalloff n) : base(n, "纯函数", "d_AnimationClip Icon")
+        public FalloffProcessor(DistanceFalloff n) : base(n, "纯函数", "curve")
         { Input<float>("基础值"); Output<float>("结果"); Input<float>("下限倍率", "minimum"); }
     }
     [ViewModel(typeof(ApplyDamage))]
     public sealed class DamageProcessor : FrostNodeProcessor
     {
-        public DamageProcessor(ApplyDamage n) : base(n, "函数", "d_ToolHandleGlobal")
+        public DamageProcessor(ApplyDamage n) : base(n, "函数", "damage")
         {
             Input<Signal>("执行"); Output<Signal>("完成"); Input<Targets>("目标"); Output<Targets>("命中组");
-            Input<float>("伤害量", "amount"); Input<string>("伤害类型", "element", new[] { "冰霜", "火焰", "物理" });
+            Input<float>("伤害量", "amount"); Input<string>("伤害类型", "element", new[] { "冰霜", "火焰", "雷电", "物理" });
             Input<bool>("允许暴击", "critical");
         }
     }
     [ViewModel(typeof(FreezeTarget))]
     public sealed class FreezeProcessor : FrostNodeProcessor
     {
-        public FreezeProcessor(FreezeTarget n) : base(n, "状态", "d_ParticleSystem Icon")
+        public FreezeProcessor(FreezeTarget n) : base(n, "状态", "ice")
         { Input<Signal>("执行"); Input<Targets>("目标"); Input<float>("持续时间", "duration"); Input<bool>("可叠加", "stack"); }
     }
 }

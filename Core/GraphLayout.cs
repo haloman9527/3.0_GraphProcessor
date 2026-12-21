@@ -6,8 +6,15 @@ namespace Atom.GraphProcessor
 {
     public static class GraphLayout
     {
-        // 用显式栈求强连通分量，环内节点同层，缩点后的有向图按最长路径分层。
+        private const int MinColumnStep = 300, MinRowStep = 180;
+        private const int HorizontalGap = 60, VerticalGap = 40;
+
         public static GraphEdit[] Arrange(BaseGraphProcessor graph, IEnumerable<long> selection = null)
+            => Arrange(graph, selection, null);
+
+        // 用显式栈求强连通分量，环内节点同层，缩点后的有向图按最长路径分层。
+        public static GraphEdit[] Arrange(BaseGraphProcessor graph, IEnumerable<long> selection,
+            IReadOnlyDictionary<long, InternalVector2Int> sizes)
         {
             var ids = (selection ?? graph.Nodes.Keys).Distinct().OrderBy(id => id).ToArray();
             if (ids.Length == 0) return Array.Empty<GraphEdit>();
@@ -58,12 +65,32 @@ namespace Atom.GraphProcessor
 
             var x = ids.Min(id => graph.Nodes[id].Position.x);
             var y = ids.Min(id => graph.Nodes[id].Position.y);
-            var rows = new int[count];
-            var moves = new List<GraphEdit>();
-            foreach (var id in ids)
+            // 先按整列最宽节点确定列距，避免同层的宽节点侵入下一列。
+            var columns = new int[level.Max() + 1];
+            var heights = new int[ids.Length];
+            for (int i = 0; i < ids.Length; i++)
             {
+                if (sizes == null || !sizes.TryGetValue(ids[i], out var size)) continue;
+                int column = level[components[ids[i]]];
+                columns[column] = Math.Max(columns[column], size.x);
+                heights[i] = size.y;
+            }
+            for (int column = 0; column < columns.Length; column++)
+            {
+                int width = columns[column];
+                columns[column] = x;
+                if (column + 1 < columns.Length)
+                    x = checked(x + Math.Max(MinColumnStep, width + HorizontalGap));
+            }
+
+            var nextY = new long[columns.Length];
+            var moves = new List<GraphEdit>();
+            for (int i = 0; i < ids.Length; i++)
+            {
+                var id = ids[i];
                 int column = level[components[id]];
-                var pos = new InternalVector2Int(checked(x + column * 300), checked(y + rows[column]++ * 180));
+                var pos = new InternalVector2Int(columns[column], checked((int)(y + nextY[column])));
+                nextY[column] += Math.Max(MinRowStep, (long)heights[i] + VerticalGap);
                 if (pos != graph.Nodes[id].Position) moves.Add(GraphEdit.Move(graph.Nodes[id], pos));
             }
             return moves.ToArray();

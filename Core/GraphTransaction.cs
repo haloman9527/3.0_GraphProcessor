@@ -12,6 +12,8 @@ namespace Atom.GraphProcessor
         public string from, fromPort, to, toPort;
         public string[] ids;
         public string input, output;
+        // 编辑器预览和应用共享同一份画布尺寸，命令展开后仅保留移动计划。
+        internal IReadOnlyDictionary<long, InternalVector2Int> layoutSizes;
         internal GraphEdit[] expanded;
         internal (int index, int raw, int from, int to)? insertion;
 

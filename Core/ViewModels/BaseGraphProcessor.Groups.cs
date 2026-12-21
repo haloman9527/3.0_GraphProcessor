@@ -39,6 +39,7 @@ namespace Atom.GraphProcessor
 
         private void InitGroups()
         {
+            Model.MigratePlacemats();
             this.m_Groups = new Groups();
             var groupIds = new HashSet<long>();
             var groupedNodeIds = new HashSet<long>();

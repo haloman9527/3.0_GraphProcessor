@@ -49,13 +49,14 @@ namespace Atom.GraphProcessor
             EnsureList(ref graph.connections, result, repair, "connections");
             EnsureList(ref graph.groups, result, repair, "groups");
             EnsureList(ref graph.notes, result, repair, "notes");
-            EnsureList(ref graph.placemats, result, repair, "placemats");
+            EnsureList(ref graph.variables, result, repair, "variables");
+            GraphVariables.Validate(graph, result);
+            if (repair) graph.MigratePlacemats();
 
             var nodeIds = ValidateNodes(graph, result, repair);
             ValidateConnections(graph, nodeIds, result, repair);
             ValidateGroups(graph, nodeIds, result, repair);
             ValidateStickyNotes(graph, result, repair);
-            ValidatePlacemats(graph, result, repair);
 
             return result;
         }
@@ -220,32 +221,6 @@ namespace Atom.GraphProcessor
                     result.Add($"[DuplicateNote] Note id={note.id} duplicated." + (repair ? " Later entry removed." : string.Empty));
                     if (repair)
                         graph.notes.RemoveAt(i--);
-                }
-            }
-        }
-
-        private static void ValidatePlacemats(BaseGraph graph, GraphValidationResult result, bool repair)
-        {
-            if (graph.placemats == null)
-                return;
-
-            var ids = new HashSet<long>();
-            for (var i = 0; i < graph.placemats.Count; i++)
-            {
-                var placemat = graph.placemats[i];
-                if (placemat == null)
-                {
-                    result.Add($"[MissingPlacemat] Null placemat at index {i}." + (repair ? " Removed." : string.Empty));
-                    if (repair)
-                        graph.placemats.RemoveAt(i--);
-                    continue;
-                }
-
-                if (!ids.Add(placemat.id))
-                {
-                    result.Add($"[DuplicatePlacemat] Placemat id={placemat.id} duplicated." + (repair ? " Later entry removed." : string.Empty));
-                    if (repair)
-                        graph.placemats.RemoveAt(i--);
                 }
             }
         }

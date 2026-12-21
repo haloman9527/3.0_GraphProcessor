@@ -69,7 +69,7 @@ namespace Atom.GraphProcessor.Editors
             this.style.backgroundColor = ViewModel.BackgroundColor.ToColor();
             this.style.unityBackgroundImageTintColor = ViewModel.BackgroundColor.ToColor();
             this.BackgroudColorField.SetValueWithoutNotify(ViewModel.BackgroundColor.ToColor());
-            base.SetPosition(new Rect(ViewModel.Position.ToVector2(), GetPosition().size));
+            ApplyGeometry();
             WithoutNotify = true;
             // 使用 TryGetValue 单次查找替代 ContainsKey + 索引器双重查找，避免 LINQ 分配
             var nodeViewsToAdd = new List<UnityEditor.Experimental.GraphView.GraphElement>(ViewModel.Nodes.Count);
@@ -81,6 +81,41 @@ namespace Atom.GraphProcessor.Editors
             base.AddElements(nodeViewsToAdd);
             WithoutNotify = false;
             BackgroudColorField.RegisterValueChangedCallback(OnGroupColorChanged);
+        }
+
+        private void ApplyGeometry()
+        {
+            autoUpdateGeometry = !ViewModel.ManualSize;
+            if (autoUpdateGeometry)
+            {
+                style.width = StyleKeyword.Auto;
+                style.height = StyleKeyword.Auto;
+                if (ViewModel.Nodes.Count > 0) ScheduleUpdateGeometryFromContent();
+            }
+            else
+            {
+                style.width = ViewModel.Size.x;
+                style.height = ViewModel.Size.y;
+            }
+            // 成员的位置由节点命令恢复，避免组框再次带动节点。
+            SetScopePositionOnly(new Rect(ViewModel.Position.ToVector2(), ViewModel.Size.ToVector2()));
+        }
+
+        internal void SetBounds(InternalVector2Int size, bool manual)
+        {
+            var group = ViewModel;
+            var oldSize = group.Size;
+            var oldPosition = group.Position;
+            var oldManual = group.ManualSize;
+            var position = GetPosition().position.ToInternalVector2Int();
+            if (oldManual == manual && oldSize == size) return;
+            void Apply(InternalVector2Int pos, InternalVector2Int dimensions, bool fixedSize)
+            {
+                group.Position = pos;
+                group.Size = dimensions;
+                group.ManualSize = fixedSize;
+            }
+            Owner.Context.Do(() => Apply(position, size, manual), () => Apply(oldPosition, oldSize, oldManual));
         }
 
         public void Init()
@@ -102,9 +137,11 @@ namespace Atom.GraphProcessor.Editors
             var group = sender as GroupProcessor;
             switch (e.PropertyName)
             {
+                case nameof(Group.manualSize):
+                case nameof(Group.size):
                 case nameof(Group.position):
                 {
-                    base.SetPosition(new Rect(group.Position.ToVector2(), GetPosition().size));
+                    ApplyGeometry();
                     break;
                 }
                 case nameof(Group.groupName):
