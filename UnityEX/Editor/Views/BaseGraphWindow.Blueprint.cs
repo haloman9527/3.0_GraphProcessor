@@ -146,7 +146,7 @@ namespace Atom.GraphProcessor.Editors
             Item("添加节点", GraphView.OpenNodeMenu);
             bool libraryVisible = GraphProcessorEditorSettings.ItemLibraryActive.Value && !(outlineActive && outlineSide < 0);
             Item("节点库", () => { SelectBaseTab(-1); GraphProcessorEditorSettings.ItemLibraryActive.Value = !libraryVisible; }, libraryVisible);
-            Item("黑板", ToggleBlackboard, showBlackboard && !(outlineActive && outlineSide < 0));
+            if (GraphCapabilities.AllowsVariables(GraphProcessor)) Item("黑板", ToggleBlackboard, showBlackboard && !(outlineActive && outlineSide < 0));
             Item("小地图", () => GraphProcessorEditorSettings.MiniMapActive.Value = !GraphProcessorEditorSettings.MiniMapActive.Value, GraphView.MiniMapActive);
             Item("吸附", () => GraphProcessorEditorSettings.GridSnapActive.Value = !GraphProcessorEditorSettings.GridSnapActive.Value, GraphProcessorEditorSettings.GridSnapActive.Value);
             menu.AddSeparator("");

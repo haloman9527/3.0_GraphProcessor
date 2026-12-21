@@ -103,7 +103,7 @@ namespace Atom.GraphProcessor.Editors
             });
         }
 
-        private static bool CanPromote(PortProcessor port) => port != null && port.ValueMode == PortValueMode.InputDefault &&
+        private static bool CanPromote(PortProcessor port) => port != null && GraphCapabilities.AllowsVariables(port.Owner?.Owner) && port.ValueMode == PortValueMode.InputDefault &&
             port.Direction.IsInput() && port.Connections.Count == 0 && port.BoundParameter != null && GraphVariables.KindOf(port.PortType).HasValue;
 
         private void PromoteVariable(PortProcessor port)

@@ -118,9 +118,10 @@ namespace Atom.GraphProcessor
             return command.Set(copy);
         }
 
-        private sealed class ValueCommand<T> : ICommand, IGraphValueEdit<T>
+        private sealed class ValueCommand<T> : IGraphCommand, IGraphValueEdit<T>
         {
             private readonly GraphEditSession owner;
+            public BaseGraphProcessor Target => owner.Graph;
             private readonly BaseNode model;
             private readonly Func<T> read;
             private readonly Action<T> write;

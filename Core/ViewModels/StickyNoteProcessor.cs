@@ -7,6 +7,7 @@ namespace Atom.GraphProcessor
     {
         private StickyNote m_Model;
         private Type m_ModelType;
+        public BaseGraphProcessor Owner { get; internal set; }
 
         public StickyNoteProcessor(StickyNote model)
         {

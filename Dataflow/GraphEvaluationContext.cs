@@ -37,9 +37,46 @@ namespace Atom.GraphProcessor
         public string LastError { get; private set; }
         public int CacheHits { get; private set; }
 
+        // 只记录本次修改的变量，保留失败时的诊断和追踪供调用方检查。
+        private VariableTransaction transaction;
+        public VariableTransaction BeginVariableTransaction()
+        {
+            if (transaction != null || m_Visiting.Count != 0 || preview)
+                throw new InvalidOperationException("当前无法开始变量事务。");
+            return transaction = new VariableTransaction(this);
+        }
+
+        public sealed class VariableTransaction : IDisposable
+        {
+            private GraphEvaluationContext context;
+            private readonly Dictionary<(BaseGraphProcessor, string), object> original = new Dictionary<(BaseGraphProcessor, string), object>();
+            internal VariableTransaction(GraphEvaluationContext owner) => context = owner;
+            internal void Capture((BaseGraphProcessor, string) key)
+            {
+                if (!original.ContainsKey(key)) original.Add(key, context.variables.TryGetValue(key, out var value) ? value : null);
+            }
+            public void Commit()
+            {
+                if (context == null) throw new InvalidOperationException("事务已结束。");
+                context.transaction = null;
+                context = null;
+            }
+            public void Dispose()
+            {
+                if (context == null) return;
+                foreach (var entry in original)
+                {
+                    // 变量只接受非空的强类型值，空值代表此前未被本轮覆盖。
+                    if (entry.Value == null) context.variables.Remove(entry.Key);
+                    else context.variables[entry.Key] = entry.Value;
+                }
+                Commit();
+            }
+        }
+
         public void BeginRound()
         {
-            if (m_Visiting.Count != 0)
+            if (transaction != null || m_Visiting.Count != 0)
                 throw new InvalidOperationException("求值期间不能重置上下文。");
 
             Trace?.Clear();
@@ -65,6 +102,7 @@ namespace Atom.GraphProcessor
             var variable = GraphVariables.Find(graph, id)?.Copy() ?? throw new ArgumentException("变量不存在。");
             if (variable.scope != VariableScope.Input && !variable.exposed) throw new ArgumentException("变量未对外开放。");
             variable.Value = value;
+            transaction?.Capture((graph, id));
             variables[(graph, id)] = variable.Value;
         }
 
@@ -82,6 +120,7 @@ namespace Atom.GraphProcessor
             var definition = GraphVariables.Find(graph, writer.Reference.variableId).Copy();
             try { definition.Value = value; }
             catch (ArgumentException error) { return Fail(port, error.Message); }
+            transaction?.Capture((graph, definition.id));
             variables[(graph, definition.id)] = definition.Value;
             if (Trace != null) Record(port, "write", value);
             return true;

@@ -72,6 +72,7 @@ public static class MathWorkflow
             context.EnableTrace();
             run.trace = context.Trace;
         }
+        using var writes = context.BeginVariableTransaction();
         var ids = new List<long>(graph.Nodes.Keys);
         ids.Sort();
         // Set 按节点 ID 顺序执行，读取先前写入的值。日志统一读取全部写入后的结果。
@@ -102,6 +103,7 @@ public static class MathWorkflow
         }
         run.cacheHits = context.CacheHits;
         run.traceTruncated = context.TraceTruncated;
+        writes.Commit();
         return run;
     }
 }

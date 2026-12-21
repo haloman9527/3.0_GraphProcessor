@@ -6,6 +6,12 @@ namespace Atom.GraphProcessor
 {
     public enum GraphEditAction { Execute, Undo, Redo, Preview, Cancel }
 
+    // 图命令声明其文档，宿主提供的普通 ICommand 仍可用于与图无关的操作。
+    public interface IGraphCommand : ICommand
+    {
+        BaseGraphProcessor Target { get; }
+    }
+
     public readonly struct GraphChangeSet
     {
         public readonly GraphEditAction Action;
@@ -143,11 +149,31 @@ namespace Atom.GraphProcessor
             return result;
         }
 
+        // 先遍历整棵命令树，再执行第一项。冻结组合结构，防止调用方后续追加命令污染撤销和重做。
+        private ICommand Prepare(ICommand command, HashSet<CommandService.CombinedCommands> path = null)
+        {
+            if (command is IGraphCommand scoped && scoped.Target != Graph)
+                throw new InvalidOperationException("命令属于其他图。");
+            if (!(command is CommandService.CombinedCommands combined)) return command;
+            path ??= new HashSet<CommandService.CombinedCommands>();
+            if (path.Count >= 256 || !path.Add(combined)) throw new InvalidOperationException("组合命令存在循环或嵌套过深。");
+            var snapshot = new CommandService.CombinedCommands();
+            foreach (var child in combined.Commands)
+                if (child != null) snapshot.Add(Prepare(child, path));
+            path.Remove(combined);
+            return snapshot;
+        }
+
         public CommandResult Execute(ICommand command)
         {
             if (command == null) throw new ArgumentNullException(nameof(command));
             if (IsApplying || gesture != null) return Fail("请先结束当前编辑。");
-            var result = command is GraphEditCommand edit && edit.Target != Graph ? Fail("命令属于其他图。") : Run(command.Execute);
+            ICommand prepared = null;
+            var result = Run(() =>
+            {
+                prepared = Prepare(command);
+                return prepared.Execute();
+            });
             if (result.IsFailure)
             {
                 if (group != null)
@@ -158,8 +184,9 @@ namespace Atom.GraphProcessor
                 return result;
             }
             if (command is GraphEditCommand change && !change.HasChanges) return result;
-            if (group == null) return Register(command, command.Description);
-            group.Commands.Add(command);
+            if (command is ChangeGroupCommand membership && !membership.HasChanges) return result;
+            if (group == null) return Register(prepared, command.Description);
+            group.Commands.Add(prepared);
             Notify(GraphEditAction.Preview, group.Name);
             return result;
         }
@@ -180,6 +207,11 @@ namespace Atom.GraphProcessor
             RequireIdle();
             var before = GraphWorkflow.Inspect(Graph);
             if (!before.IsValid) return new GraphEditResult { Report = before };
+            if (edits != null && edits.Any(e => e != null && !e.Matches(Graph)))
+            {
+                before.Error("InvalidEdit", "编辑目标已失效或属于其他图。");
+                return new GraphEditResult { Report = before };
+            }
             var copy = (BaseGraphProcessor)ViewModelFactory.ProduceViewModel(GraphRuntimeUtil.Clone(Graph.Model));
             if (edits != null && edits.Any(e => e?.preparedNode != null || e?.preparedEdge != null))
                 throw new ArgumentException("预览不能引用活动处理器。");

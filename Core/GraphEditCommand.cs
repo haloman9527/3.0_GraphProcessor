@@ -4,7 +4,7 @@ using System.Collections.Generic;
 namespace Atom.GraphProcessor
 {
     // 每条命令只记录受影响的对象。重做复用原处理器，使既有命令和视图引用继续有效。
-    public sealed partial class GraphEditCommand : ICommand
+    public sealed partial class GraphEditCommand : IGraphCommand
     {
         private readonly BaseGraphProcessor graph;
         private readonly GraphNodeRegistry registry;
@@ -13,7 +13,7 @@ namespace Atom.GraphProcessor
         private readonly Func<BaseGraphProcessor,GraphReport> validate;
         private readonly bool keepHistory;
         private bool applied;
-        internal BaseGraphProcessor Target => graph;
+        public BaseGraphProcessor Target => graph;
         internal bool HasChanges => inverse.Count > 0;
         public string Description => edits.Length == 1 && edits[0] != null ? edits[0].op switch
         {
@@ -57,7 +57,7 @@ namespace Atom.GraphProcessor
                     Result.Report = GraphWorkflow.Inspect(graph, false);
                     if (registry != null)
                         foreach (var n in graph.Nodes.Values)
-                            if (!(n.Model is GraphVariableNode) && registry.Find(n.ModelType) == null) Result.Report.Error("UnknownNode", "节点未注册。", GraphWorkflow.Id(n.ID));
+                            if (!GraphCapabilities.Accepts(graph, n.Model, registry)) Result.Report.Error("UnknownNode", "节点未注册。", GraphWorkflow.Id(n.ID));
                 }
                 if (!Result.Report.IsValid) return Reject();
                 for (index = 0; index < edits.Length; index++)
@@ -115,6 +115,7 @@ namespace Atom.GraphProcessor
 
         private void Add(BaseNodeProcessor node)
         {
+            if (node.Owner != null && node.Owner != graph) throw new InvalidOperationException("新增节点属于其他图。");
             Record(() => { if (graph.Nodes.TryGetValue(node.ID, out var active) && active == node) graph.RemoveNode(node); });
             graph.AddNode(node);
         }
@@ -156,6 +157,7 @@ namespace Atom.GraphProcessor
         private void Edit(GraphEdit edit, GraphReport report)
         {
             if (edit == null) throw new ArgumentException("操作不能为空。");
+            if (keepHistory && !edit.Matches(graph)) throw new ArgumentException("编辑目标已失效或属于其他图。");
             if (Advanced(edit, report)) return;
             if ((edit.x.HasValue || edit.y.HasValue) && (edit.op != "add" && edit.op != "move" || !edit.x.HasValue || !edit.y.HasValue))
                 throw new ArgumentException("只有 add、move 可以成对指定 x 和 y。");
@@ -215,7 +217,7 @@ namespace Atom.GraphProcessor
                         report.Error("InvalidVariable", "目标图中缺少兼容的变量，请先在黑板上创建。", edit.id);
                         return;
                     }
-                    if (edit.preparedNode.ID != id || registry != null && !(edit.preparedNode.Model is GraphVariableNode) && registry.Find(edit.preparedNode.ModelType) == null)
+                    if (edit.preparedNode.ID != id || !GraphCapabilities.Accepts(graph, edit.preparedNode.Model, registry))
                     {
                         report.Error("UnknownNode", "节点类型未注册。", edit.id);
                         return;

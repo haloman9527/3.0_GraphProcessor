@@ -28,12 +28,12 @@ namespace Atom.GraphProcessor
         /// Graph数据
         /// </summary>
         private BaseGraph m_Model;
-        
+
         /// <summary>
         /// Graph数据Type
         /// </summary>
         private Type m_ModelType;
-        
+
         /// <summary>
         /// Graph的操作事件
         /// </summary>
@@ -43,7 +43,7 @@ namespace Atom.GraphProcessor
         /// 自定义事件
         /// </summary>
         private EventStation<string> m_Events;
-        
+
         /// <summary>
         /// 黑板
         /// </summary>
@@ -84,7 +84,7 @@ namespace Atom.GraphProcessor
             InitNotes();
             HasUnresolvedIssues = m_Diagnostics.Count != 0;
         }
-        
+
         public BaseGraph Model
         {
             get { return m_Model; }
@@ -132,7 +132,12 @@ namespace Atom.GraphProcessor
 
         public virtual GraphValidationResult ValidateModel()
         {
-            return GraphValidationUtil.Validate(m_Model);
+            var result = GraphValidationUtil.Validate(m_Model);
+            if (m_Model.variables?.Count > 0 && !GraphCapabilities.AllowsVariables(this))
+                result.Add("[UnsupportedVariables] 当前图不支持黑板变量。");
+            if (!GraphCapabilities.AllowsVariables(this, true) && m_Model.nodes?.Exists(n => n is GraphVariableNode link && link.write) == true)
+                result.Add("[UnsupportedWrite] 当前图不支持变量写入。");
+            return result;
         }
 
         public GraphValidationResult RepairModel()

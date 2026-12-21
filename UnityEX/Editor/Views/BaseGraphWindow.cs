@@ -403,7 +403,7 @@ namespace Atom.GraphProcessor.Editors
                 return "资产只读，请检查版本控制和写入权限。";
             if (GraphProcessor is IGraphProfile profile)
                 foreach (var node in GraphProcessor.Nodes.Values)
-                    if (!(node.Model is GraphVariableNode) && profile.Registry.Find(node.ModelType) == null) return $"节点 {node.ID} 未在当前图注册，请检查资产类型。";
+                    if (!GraphCapabilities.Accepts(GraphProcessor, node.Model, profile.Registry)) return $"节点 {node.ID} 未在当前图注册，请检查资产类型。";
             var validation = GraphProcessor.ValidateModel();
             return validation.HasIssues ? validation.Messages[0] : null;
         }

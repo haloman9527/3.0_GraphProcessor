@@ -71,6 +71,7 @@ namespace Atom.GraphProcessor
         private static ICommand Change(BaseGraphProcessor graph, string id, GraphVariable replacement)
         {
             if (string.IsNullOrWhiteSpace(id)) throw new ArgumentException("缺少变量 ID。");
+            if (replacement != null && !GraphCapabilities.AllowsVariables(graph)) throw new InvalidOperationException("当前图不支持黑板变量。");
             var list = graph.Model.variables;
             int index = list.FindIndex(v => v?.id == id);
             var before = index < 0 ? null : list[index].Copy();
@@ -121,6 +122,7 @@ namespace Atom.GraphProcessor
         {
             if (variable == null) throw new ArgumentNullException(nameof(variable));
             var graph = session.Graph;
+            if (!GraphCapabilities.AllowsVariables(graph, write)) throw new InvalidOperationException("当前图不支持该变量操作。");
             var current = Find(graph, variable.id);
             var value = current ?? variable;
             if (write && value.readOnly) throw new InvalidOperationException("只读变量不能创建 Set 节点。");

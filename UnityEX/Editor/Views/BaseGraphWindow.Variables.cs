@@ -51,7 +51,8 @@ namespace Atom.GraphProcessor.Editors
             {
                 e.menu.AppendAction("重命名  F2", _ => RenameVariable(item.id));
                 e.menu.AppendAction("创建读取节点", _ => PlaceVariable(item, false, GraphView.worldBound.center));
-                if (!item.readOnly) e.menu.AppendAction("创建写入节点", _ => PlaceVariable(item, true, GraphView.worldBound.center));
+                if (!item.readOnly && GraphCapabilities.AllowsVariables(GraphProcessor, true))
+                    e.menu.AppendAction("创建写入节点", _ => PlaceVariable(item, true, GraphView.worldBound.center));
                 e.menu.AppendAction("查找引用", _ => LocateVariable(item.id));
                 e.menu.AppendSeparator();
                 e.menu.AppendAction("删除", _ => DeleteVariable(item.id));
@@ -83,10 +84,10 @@ namespace Atom.GraphProcessor.Editors
             }
             VisualElement Bind<T>(BaseField<T> field)
             {
+                field.userData = item.id;
                 field.SetValueWithoutNotify((T)item.Value);
                 if (field is IScrubbableField numeric)
                 {
-                    field.userData = item.id;
                     PortFieldFactory.BindScrubber(numeric, context.Session, item.id, () => context.Session.BeginVariableEdit(item.id));
                 }
                 field.RegisterValueChangedCallback(e =>
@@ -95,6 +96,25 @@ namespace Atom.GraphProcessor.Editors
                     EditVariable(item.id, x => x.Value = e.newValue);
                 });
                 return field;
+            }
+        }
+
+        private static void SyncVariableValue(VisualElement field, GraphVariable item)
+        {
+            if (field?.userData as string != item.id) return;
+            void Sync<T>(BaseField<T> input)
+            {
+                if (item.Value is T value && !Equals(value, input.value)) input.SetValueWithoutNotify(value);
+            }
+            switch (field)
+            {
+                case FloatField f: Sync(f); break;
+                case IntegerField i: Sync(i); break;
+                case TextField s: Sync(s); break;
+                case Toggle b: Sync(b); break;
+                case UnityEditor.UIElements.ColorField c: Sync(c); break;
+                case Vector2Field two: Sync(two); break;
+                case Vector3Field three: Sync(three); break;
             }
         }
 
@@ -108,7 +128,7 @@ namespace Atom.GraphProcessor.Editors
 
         private void SelectVariable(string id)
         {
-            if (FindVariable(id) == null) return;
+            if (blackboard == null || FindVariable(id) == null) return;
             GraphView.ClearSelection();
             ClearVariableSelection();
             selectedVariable = id;
@@ -145,6 +165,7 @@ namespace Atom.GraphProcessor.Editors
 
         private void NewVariable(VariableKind kind)
         {
+            if (blackboard == null) return;
             var item = DraftVariable(kind, "新变量");
             if (!TryVariableEdit(() => GraphVariables.Put(context.Session, item))) return;
             RevealVariable(item);
@@ -153,6 +174,7 @@ namespace Atom.GraphProcessor.Editors
 
         private void RevealVariable(GraphVariable item)
         {
+            if (blackboard == null) return;
             refreshVariables?.Pause();
             refreshVariables = null;
             SelectBaseTab(-1);
@@ -162,12 +184,8 @@ namespace Atom.GraphProcessor.Editors
             foldedScopes.Remove(ScopeLabel(item.scope));
             variableSearch.SetValueWithoutNotify("");
             RefreshBlackboardList();
-            var list = variableList;
-            list.schedule.Execute(() =>
-            {
-                var row = list.Q("Variable-" + item.id);
-                if (row != null) list.ScrollTo(row);
-            });
+            var controller = blackboard;
+            variableList.schedule.Execute(() => controller.Reveal(item.id));
         }
 
         private bool TryVariableEdit(Action edit)

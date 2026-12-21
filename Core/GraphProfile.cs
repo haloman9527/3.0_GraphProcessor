@@ -11,6 +11,27 @@ namespace Atom.GraphProcessor
         GraphReport Validate(bool includeTopology);
     }
 
+    // 未声明能力的既有图保持原有行为，领域图可主动禁用不支持的变量操作。
+    public interface IGraphVariablePolicy
+    {
+        bool SupportsVariables { get; }
+        bool SupportsVariableWrites { get; }
+    }
+
+    public static class GraphCapabilities
+    {
+        public static bool AllowsVariables(BaseGraphProcessor graph, bool write = false) => graph != null &&
+            (!(graph is IGraphVariablePolicy policy) || policy.SupportsVariables && (!write || policy.SupportsVariableWrites));
+
+        public static bool Accepts(BaseGraphProcessor graph, BaseNode model, GraphNodeRegistry registry = null)
+        {
+            if (graph == null || model == null) return false;
+            if (model is GraphVariableNode link) return AllowsVariables(graph, link.write);
+            registry ??= (graph as IGraphProfile)?.Registry;
+            return registry == null || registry.Find(model.GetType()) != null;
+        }
+    }
+
     public interface IGraphExporter
     {
         object ExportDocument();

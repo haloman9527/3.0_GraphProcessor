@@ -25,6 +25,28 @@ namespace Atom.GraphProcessor
                 throw new ArgumentException("比较需要两份包含拓扑的快照。");
             if (before.graphType != after.graphType) throw new ArgumentException("只能比较同类型的图。");
             var result = new GraphDiff();
+            // 分组和便签属于编辑文档，语义比较不包含这些信息。
+            if (layout)
+            {
+                CompareAnnotations(before.groups, after.groups, g => g.id, "Group", (a, b) =>
+                    a.name == b.name && a.position.Equals(b.position) && a.size.Equals(b.size) &&
+                    a.manualSize == b.manualSize && a.color.Equals(b.color) && a.nodes.SequenceEqual(b.nodes));
+                CompareAnnotations(before.notes, after.notes, n => n.id, "Note", (a, b) =>
+                    a.title == b.title && a.content == b.content && a.position.Equals(b.position) && a.size.Equals(b.size));
+            }
+            void CompareAnnotations<T>(List<T> source, List<T> target, Func<T, string> key, string type, Func<T, T, bool> equal) where T : class
+            {
+                if (source == null && target == null) return;
+                var oldItems = source?.ToDictionary(key) ?? new Dictionary<string, T>();
+                var newItems = target?.ToDictionary(key) ?? new Dictionary<string, T>();
+                foreach (var id in oldItems.Keys.Union(newItems.Keys).OrderBy(GraphTransaction.ParseId))
+                {
+                    oldItems.TryGetValue(id, out var a);
+                    newItems.TryGetValue(id, out var b);
+                    if (a != null && b != null && equal(a, b)) continue;
+                    result.changes.Add(new GraphChange { id = id, op = (a == null ? "add" : b == null ? "remove" : "set") + type, before = a, after = b });
+                }
+            }
             if (before.variables != null || after.variables != null)
             {
                 var previous = before.variables?.ToDictionary(v => v.id) ?? new Dictionary<string, GraphVariable>();

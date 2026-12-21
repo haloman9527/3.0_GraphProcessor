@@ -17,7 +17,8 @@ namespace Atom.GraphProcessor.Editors
         private const string InspectorWidth = "Atom.GraphProcessor.Inspector.Width";
         private const string OutlineDock = "Atom.GraphProcessor.Outline.Dock";
         private TextField variableSearch;
-        private ScrollView variableList;
+        private BlackboardController blackboard;
+        private ScrollView variableList => blackboard?.View;
         private Label variableStats;
         private string selectedVariable;
         private bool onlyUnused;
@@ -104,13 +105,15 @@ namespace Atom.GraphProcessor.Editors
                 SelectBaseTab(-1);
                 GraphProcessorEditorSettings.ItemLibraryActive.Value = true;
             });
-            leftTabs.Insert(0, variablesTab);
-            leftTabs.Insert(1, libraryTab);
+            if (GraphCapabilities.AllowsVariables(GraphProcessor)) leftTabs.Insert(0, variablesTab);
+            else showBlackboard = false;
+            leftTabs.Insert(variablesTab.parent == null ? 0 : 1, libraryTab);
             itemLibraryBody = new VisualElement { name = "ItemLibraryBody" };
             workspace.Add(itemLibraryBody);
             blackboardFoldout = new VisualElement { name = "Blackboard" };
             workspace.Add(blackboardFoldout);
             AddSidebarGrip(workspace, false);
+            if (variablesTab.parent == null) return;
             BuildVariables();
             context.Session.Changed += OnWorkspaceChange;
             GraphView.RegisterCallback<DragUpdatedEvent>(DragVariable, TrickleDown.TrickleDown);
@@ -165,27 +168,24 @@ namespace Atom.GraphProcessor.Editors
             workspace.RemoveFromHierarchy();
             workspace = null;
             selectedVariable = null;
-            variableList = null;
+            blackboard?.Dispose();
+            blackboard = null;
             onlyUnused = false;
         }
 
         private void OnWorkspaceChange(GraphChangeSet change)
         {
             if (!showBlackboard) return;
-            if (change.Action == GraphEditAction.Preview || change.Action == GraphEditAction.Cancel)
+            if (change.Action == GraphEditAction.Preview || !blackboard.NeedsRefresh())
             {
                 // 拖动时仅更新两个值框，保留正在捕获指针的手柄。
                 if (selectedVariable != null && FindVariable(selectedVariable) is GraphVariable item)
                 {
                     Sync(variableList.Q("Inline-" + selectedVariable));
                     Sync(inspectorBody.Q("VariableDefault"));
-                    void Sync(VisualElement field)
-                    {
-                        if (field?.userData as string != item.id) return;
-                        if (field is FloatField number && item.Value is float f) number.SetValueWithoutNotify(f);
-                        if (field is IntegerField integer && item.Value is int i) integer.SetValueWithoutNotify(i);
-                    }
+                    void Sync(VisualElement field) => SyncVariableValue(field, item);
                 }
+                if (change.Action != GraphEditAction.Preview) blackboard.SyncMounted(SyncVariableValue);
                 return;
             }
             if (refreshVariables != null) return;
@@ -193,6 +193,7 @@ namespace Atom.GraphProcessor.Editors
             refreshVariables = workspace.schedule.Execute(() =>
             {
                 refreshVariables = null;
+                if (!showBlackboard || context.Session.IsEditing) return;
                 RefreshBlackboardList();
                 if (selectedVariable != null) RefreshInspectorPanel();
             });
@@ -204,7 +205,11 @@ namespace Atom.GraphProcessor.Editors
             blackboardFoldout.Add(bar);
             variableSearch = new TextField { name = "VariableSearch", tooltip = "按名称、分类、类型或说明搜索" };
             variableSearch.textEdition.placeholder = "搜索变量…";
-            variableSearch.RegisterValueChangedCallback(_ => RefreshBlackboardList());
+            variableSearch.RegisterValueChangedCallback(_ =>
+            {
+                variableList.scrollOffset = Vector2.zero;
+                RefreshBlackboardList();
+            });
             bar.Add(variableSearch);
             var filter = new Button { name = "UnusedOnly", tooltip = "仅显示未引用的变量" };
             filter.Add(BlueprintArt.Glyph("path"));
@@ -224,7 +229,7 @@ namespace Atom.GraphProcessor.Editors
             }) { name = "AddVariable", tooltip = "添加图变量" };
             add.Add(BlueprintArt.Glyph("plus", 17, "#91c9ff"));
             bar.Add(add);
-            variableList = new ScrollView { name = "VariableList", horizontalScrollerVisibility = ScrollerVisibility.Hidden };
+            blackboard = new BlackboardController(GraphProcessor);
             blackboardFoldout.Add(variableList);
             variableStats = new Label { name = "VariableStats" };
             blackboardFoldout.Add(variableStats);
@@ -239,18 +244,18 @@ namespace Atom.GraphProcessor.Editors
         private void RefreshBlackboardList()
         {
             if (variableList == null || GraphProcessor == null) return;
-            variableList.Clear();
+            if (!showBlackboard) return;
+            blackboard.Footer.Clear();
             var query = variableSearch.value?.Trim() ?? "";
             bool Match(string value) => value.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
-            var counts = GraphProcessor.Model.nodes.OfType<GraphVariableNode>().Where(n => n.variableId != null)
-                .GroupBy(n => n.variableId).ToDictionary(g => g.Key, g => g.Count());
+            var counts = blackboard.BeginRefresh();
             var variables = GraphProcessor.Model.variables.Where(x => x?.id != null).ToList();
             var unused = variables.Count(x => !counts.ContainsKey(x.id));
             int visible = 0;
             foreach (var scope in new[] { VariableScope.Input, VariableScope.Local, VariableScope.Output })
             {
                 var rows = variables.Where(x => x.scope == scope && (!onlyUnused || !counts.ContainsKey(x.id)) &&
-                    Match($"{x.name} {x.category} {x.kind} {x.description} {ScopeLabel(x.scope)}")).OrderBy(x => x.category).ThenBy(x => x.name).ToList();
+                    (query.Length == 0 || Match($"{x.name} {x.category} {x.kind} {x.description} {ScopeLabel(x.scope)}"))).OrderBy(x => x.category).ThenBy(x => x.name).ToList();
                 if (rows.Count == 0) continue;
                 visible += rows.Count;
                 if (!ScopeHeader(ScopeLabel(scope), rows.Count)) continue;
@@ -258,26 +263,39 @@ namespace Atom.GraphProcessor.Editors
                 {
                     if (!string.IsNullOrWhiteSpace(group.Key))
                     {
-                        var label = new Label(group.Key);
-                        label.AddToClassList("var-category");
-                        variableList.Add(label);
+                        var title = group.Key;
+                        blackboard.Add(() =>
+                        {
+                            var label = new Label(title) { tooltip = title, enableRichText = false };
+                            label.AddToClassList("var-category");
+                            label.style.height = 28;
+                            label.style.overflow = Overflow.Hidden;
+                            return label;
+                        }, 28);
                     }
-                    foreach (var x in group) variableList.Add(VariableRow(x, counts.TryGetValue(x.id, out var count) ? count : 0));
+                    foreach (var x in group) blackboard.AddVariable(x, VariableRow);
                 }
             }
             if (visible == 0)
             {
                 var hint = new Label(variables.Count == 0 ? "暂无图变量\n点击右上角 + 新建，或右键输入端口提升为变量。" : "没有符合条件的变量") { name = "VariableHint" };
-                variableList.Add(hint);
+                blackboard.Add(() => hint, 70);
             }
             var runtime = GraphProcessor.Blackboard.Blackboard.EnumerateValues().Where(p => Match(p.Key)).OrderBy(p => p.Key).ToList();
             if (!onlyUnused && ScopeHeader("运行时", runtime.Count)) DrawRuntime(runtime);
+            blackboard.EndRefresh();
             variableStats.text = $"{variables.Count} 个图变量    ·    {unused} 个未引用";
         }
 
         private bool ScopeHeader(string title, int count)
         {
             var open = !foldedScopes.Contains(title) || !string.IsNullOrWhiteSpace(variableSearch.value);
+            blackboard.Add(() => CreateHeader(title, count, open), 30);
+            return open;
+        }
+
+        private Button CreateHeader(string title, int count, bool open)
+        {
             var header = new Button(() =>
             {
                 if (!foldedScopes.Remove(title)) foldedScopes.Add(title);
@@ -287,33 +305,34 @@ namespace Atom.GraphProcessor.Editors
             header.Add(new Label((open ? "▾   " : "▸   ") + title));
             header.Add(Spacer());
             header.Add(new Label(count.ToString()));
-            variableList.Add(header);
-            return open;
+            return header;
         }
 
         private void DrawRuntime(IEnumerable<KeyValuePair<string, object>> values)
         {
             var info = new Label("只在当前会话有效，不写入图资产");
             info.AddToClassList("var-category");
-            variableList.Add(info);
+            blackboard.Add(() => info, 30);
             var board = GraphProcessor.Blackboard;
-            foreach (var pair in values)
+            foreach (var entry in values) blackboard.Add(() => RuntimeRow(entry.Key));
+            VisualElement RuntimeRow(string id)
             {
+                board.TryGet(id, out object current);
                 var row = new VisualElement();
                 row.AddToClassList("var-row");
-                var key = new Label(pair.Key) { tooltip = pair.Key };
+                var key = new Label(id) { tooltip = id };
                 key.AddToClassList("var-name");
                 row.Add(key);
-                var field = new TextField { isDelayed = true, value = pair.Value?.ToString() ?? "" };
-                field.SetEnabled(pair.Value == null || pair.Value is string || pair.Value.GetType().IsPrimitive);
+                var field = new TextField { isDelayed = true, value = current?.ToString() ?? "" };
+                field.SetEnabled(current == null || current is string || current.GetType().IsPrimitive);
                 field.RegisterValueChangedCallback(e =>
                 {
-                    try { board.Set(pair.Key, pair.Value == null ? e.newValue : Convert.ChangeType(e.newValue, pair.Value.GetType())); }
+                    try { board.Set(id, current == null ? e.newValue : Convert.ChangeType(e.newValue, current.GetType())); }
                     catch (Exception ex) { field.SetValueWithoutNotify(e.previousValue); ShowNotification(new GUIContent(ex.Message)); }
                 });
                 row.Add(field);
-                row.Add(new Button(() => { board.Remove(pair.Key); RefreshBlackboardList(); }) { text = "×", tooltip = "移除临时值" });
-                variableList.Add(row);
+                row.Add(new Button(() => { board.Remove(id); RefreshBlackboardList(); }) { text = "×", tooltip = "移除临时值" });
+                return row;
             }
             var inputs = new VisualElement();
             inputs.AddToClassList("var-row");
@@ -330,7 +349,7 @@ namespace Atom.GraphProcessor.Editors
                 board.Set(key, valueField.value ?? "");
                 RefreshBlackboardList();
             }) { text = "+", tooltip = "添加临时值" });
-            variableList.Add(inputs);
+            blackboard.Footer.Add(inputs);
         }
     }
 }

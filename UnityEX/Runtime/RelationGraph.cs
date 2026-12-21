@@ -32,7 +32,7 @@ namespace Atom.GraphProcessor
     }
 
     [ViewModel(typeof(RelationGraph))]
-    public sealed class RelationGraphProcessor : BaseGraphProcessor, IGraphProfile, IGraphExporter
+    public sealed class RelationGraphProcessor : BaseGraphProcessor, IGraphProfile, IGraphExporter, IGraphVariablePolicy
     {
         public static GraphNodeRegistry NodesRegistry { get; } = new GraphNodeRegistry()
             .Register<RelationNode>("item",
@@ -40,6 +40,8 @@ namespace Atom.GraphProcessor
                 GraphNodeRegistry.Parameter.Bind<RelationNode,bool>("enabled", "启用", n => n.enabled, (n,v) => n.enabled = v),
                 GraphNodeRegistry.Parameter.Bind<RelationNode,int>("priority", "优先级", n => n.priority, (n,v) => n.priority = v));
         public RelationGraphProcessor(RelationGraph model) : base(model) { }
+        public bool SupportsVariables => false;
+        public bool SupportsVariableWrites => false;
         public string Kind => "relation";
         public GraphNodeRegistry Registry => NodesRegistry;
         public GraphReport Validate(bool includeTopology)

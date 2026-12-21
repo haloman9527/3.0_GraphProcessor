@@ -55,7 +55,9 @@ namespace Atom.GraphProcessor
         public int activeConnectionCount;
         public List<GraphIssue> issues = new List<GraphIssue>();
         public List<GraphNodeInfo> nodes;
-        [NonSerialized] public List<GraphVariable> variables;
+        public List<GraphVariable> variables;
+        public List<GraphDocumentV3.Frame> groups;
+        public List<GraphDocumentV3.Note> notes;
         public List<GraphLinkInfo> connections;
         public bool IsValid => issues.Count == 0;
 
@@ -128,6 +130,22 @@ namespace Atom.GraphProcessor
 
             if (graph.Model.variables.Count != 0)
                 report.variables = graph.Model.variables.ConvertAll(v => v?.Copy());
+            if (graph.Model.groups.Count > 0)
+            {
+                report.groups = new List<GraphDocumentV3.Frame>();
+                foreach (var group in graph.Model.groups)
+                    if (group != null) report.groups.Add(new GraphDocumentV3.Frame {
+                        id = Id(group.id), name = group.groupName, color = group.backgroundColor,
+                        manualSize = group.manualSize, position = group.position, size = group.size,
+                        nodes = group.nodes?.ConvertAll(Id) ?? new List<string>() });
+            }
+            if (graph.Model.notes.Count > 0)
+            {
+                report.notes = new List<GraphDocumentV3.Note>();
+                foreach (var note in graph.Model.notes)
+                    if (note != null) report.notes.Add(new GraphDocumentV3.Note {
+                        id = Id(note.id), title = note.title, content = note.content, position = note.position, size = note.size });
+            }
             report.nodes = new List<GraphNodeInfo>(graph.Nodes.Count);
             var ids = new List<long>(graph.Nodes.Keys);
             ids.Sort();

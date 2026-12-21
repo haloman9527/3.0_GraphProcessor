@@ -292,7 +292,7 @@ namespace Atom.GraphProcessor.Editors
             list.ClearSelection();
             var rows = pane.Rows;
             rows.Clear();
-            AddVariableChoices(pane);
+            if (GraphCapabilities.AllowsVariables(GraphProcessor, pane.Source?.Direction.IsOutput() == true)) AddVariableChoices(pane);
             var entries = catalog.Search(pane.Search.value, pane.Source, starred, recentlyCreated).ToList();
             void Node(NodeDescriptor n, int depth)
             {

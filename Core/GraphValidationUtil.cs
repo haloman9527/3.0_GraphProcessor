@@ -10,7 +10,7 @@ namespace Atom.GraphProcessor
         public IReadOnlyList<string> Messages => m_Messages;
         public bool HasIssues => m_Messages.Count > 0;
 
-        internal void Add(string message)
+        public void Add(string message)
         {
             if (!string.IsNullOrWhiteSpace(message))
                 m_Messages.Add(message);

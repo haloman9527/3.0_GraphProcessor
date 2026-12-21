@@ -116,6 +116,7 @@ namespace Atom.GraphProcessor.Editors
                 setting.Value = !setting.Value;
             });
             boardToggle = Tool(ToolbarRight, "黑板", "管理图变量和运行时值", ToggleBlackboard);
+            boardToggle.SetEnabled(GraphCapabilities.AllowsVariables(GraphProcessor));
             togInspector = Tool(ToolbarRight, "检查器", "查看和修改选择项", ToggleInspector);
             mapToggle = Tool(ToolbarRight, "地图", "切换小地图", () => GraphProcessorEditorSettings.MiniMapActive.Value = !GraphProcessorEditorSettings.MiniMapActive.Value);
             togSnap = Tool(ToolbarRight, "吸附", "切换网格吸附", () => GraphProcessorEditorSettings.GridSnapActive.Value = !GraphProcessorEditorSettings.GridSnapActive.Value);
@@ -252,6 +253,7 @@ namespace Atom.GraphProcessor.Editors
 
         private void ToggleBlackboard()
         {
+            if (!GraphCapabilities.AllowsVariables(GraphProcessor)) return;
             if (outlineSide < 0 && outlineActive && showBlackboard) { SelectBaseTab(-1); return; }
             SelectBaseTab(-1);
             showBlackboard = !showBlackboard;

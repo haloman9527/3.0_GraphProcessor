@@ -111,6 +111,11 @@ namespace Atom.GraphProcessor.Editors
                 $"   {path.from}.{path.fromPort} → {path.to}.{path.toPort}";
             if (change.before is GraphNodeInfo removed) return $"− 移除   {removed.type}   #{removed.id}";
             if (change.after is GraphNodeInfo node) return $"+ 新增   {node.type}   #{node.id}   ({node.x}, {node.y})";
+            var action = change.before == null ? "新增" : change.after == null ? "移除" : "修改";
+            var item = change.after ?? change.before;
+            if (item is GraphDocumentV3.Frame frame) return $"{action}分组   {frame.name}   #{frame.id}";
+            if (item is GraphDocumentV3.Note note) return $"{action}便签   {note.title}   #{note.id}";
+            if (item is GraphVariable variable) return $"{action}变量   {variable.name}   ({variable.kind})";
             var name = change.op == "move" ? "移动" : change.op == "replace" ? "替换" : change.parameter;
             return $"{name}   #{change.id}   {Value(change.before)} → {Value(change.after)}";
         }
@@ -150,7 +155,7 @@ namespace Atom.GraphProcessor.Editors
                 var after = GraphWorkflow.Inspect(GraphProcessor);
                 if (!before.IsValid || !after.IsValid) throw new InvalidOperationException("图结构异常，请先查看诊断。");
                 var diff = GraphDiff.Between(before, after);
-                info.text = $"{diff.changes.Count} 项差异 · 仅比较节点类型、注册参数、位置和连线";
+                info.text = $"{diff.changes.Count} 项差异 · 节点、注册参数、位置、连线、黑板、分组和便签";
                 var list = new ScrollView();
                 panel.Add(list);
                 ShowChanges(list, diff);
@@ -176,6 +181,7 @@ namespace Atom.GraphProcessor.Editors
         {
             ClosePreview();
             var graph = GraphProcessor;
+            var state = context.Session.CurrentStateId;
             var panel = previewPanel = CreateOverlay("EditPreview", "变更预览 · " + title, ClosePreview);
             var info = new Label { enableRichText = false };
             panel.Add(info);
@@ -220,7 +226,7 @@ namespace Atom.GraphProcessor.Editors
                     if (previewPanel != panel || GraphProcessor != graph) return;
                     apply.SetEnabled(false);
                     var current = GraphWorkflow.Inspect(graph);
-                    if (!current.IsValid || GraphDiff.Between(before, current).Changed)
+                    if (context.Session.IsEditing || state != context.Session.CurrentStateId || !current.IsValid || GraphDiff.Between(before, current).Changed)
                     {
                         Error("图已变化，请关闭后重新预览。");
                         return;
