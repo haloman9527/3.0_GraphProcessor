@@ -74,8 +74,10 @@ namespace Atom.GraphProcessor.Editors
 
         private void OnClick(ClickEvent evt)
         {
-            if (evt.clickCount == 2)
+            if (evt.button == 0 && evt.clickCount == 2 && ViewModel != null)
             {
+                evt.StopPropagation();
+                Owner.Context.Disconnect(ViewModel);
             }
         }
 

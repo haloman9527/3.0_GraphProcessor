@@ -18,13 +18,20 @@ using UnityEngine;
 
 public class SampleGraphTest : GraphAssetOwner<SampleGraphAsset, SampleGraphProcessor>
 {
+    private readonly GraphEvaluationContext m_Evaluation = new GraphEvaluationContext();
+
     private void Update()
     {
-        foreach (var node in T_Graph.Nodes.Values)
+        var graph = T_Graph;
+        if (graph == null)
+            return;
+
+        m_Evaluation.BeginRound();
+        foreach (var node in graph.Nodes.Values)
         {
             if (node is LogNodeProcessor debugNode)
             {
-                debugNode.DebugInput();
+                debugNode.DebugInput(m_Evaluation);
             }
         }
     }

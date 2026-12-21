@@ -18,7 +18,6 @@
 
 using Atom;
 using Atom.GraphProcessor;
-using UnityEngine;
 
 [NodeTooltip("浮点数节点")]
 [NodeMenu("Float")]
@@ -38,10 +37,19 @@ public class FloatNodeProcessor : BaseNodeProcessor, IGetPortValue, IGetPortValu
         set => SetFieldValue(ref TModel.num, value, nameof(FloatNode.num));
     }
 
+    public override void SetParameter(GraphNodeRegistry.Parameter parameter, object value)
+    {
+        if (parameter.Name == "value") Value = (float)parameter.Normalize(value);
+        else base.SetParameter(parameter, value);
+    }
+
     public FloatNodeProcessor(FloatNode model) : base(model)
     {
         TModel = model;
-        AddPort(new PortProcessor(ConstValues.FLOW_OUT_PORT_NAME, BasePort.Direction.Right, BasePort.Capacity.Multi, typeof(object)));
+        AddPort(new DataflowPort(ConstValues.FLOW_OUT_PORT_NAME, BasePort.Direction.Right, BasePort.Capacity.Multi, typeof(float))
+        {
+            CachePerEvaluation = true
+        });
     }
 
     public object GetValue(string port)

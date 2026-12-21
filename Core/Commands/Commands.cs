@@ -19,8 +19,10 @@
 using System;
 using System.Linq;
 using System.Collections.Generic;
+#if UNITY_5_3_OR_NEWER
 using Atom.GraphProcessor.Editors;
 using UnityEngine;
+#endif
 
 namespace Atom.GraphProcessor
 {
@@ -32,20 +34,39 @@ namespace Atom.GraphProcessor
         }
     }
 
+#if UNITY_5_3_OR_NEWER
+    // Unity 画布从 Rect 提交混合选区。其他前端可以直接使用 GraphEdit.Move。
     public class MoveElementsCommand : ICommand
     {
+        private readonly GraphEditCommand nodes;
         private Dictionary<IGraphElementProcessor_Scope, Rect> oldPos;
         private Dictionary<IGraphElementProcessor_Scope, Rect> newPos;
 
         public MoveElementsCommand(Dictionary<IGraphElementProcessor_Scope, Rect> newPos)
         {
-            this.newPos = newPos;
+            this.newPos = new Dictionary<IGraphElementProcessor_Scope, Rect>();
+            var edits = new List<GraphEdit>();
+            BaseGraphProcessor graph = null;
+            foreach (var pair in newPos)
+            {
+                if (!(pair.Key is BaseNodeProcessor node)) { this.newPos.Add(pair.Key, pair.Value); continue; }
+                graph ??= node.Owner;
+                if (graph == null || node.Owner != graph || !graph.Nodes.TryGetValue(node.ID, out var current) || current != node)
+                    throw new ArgumentException("移动项不属于同一张图。");
+                edits.Add(GraphEdit.Move(node, pair.Value.position.ToInternalVector2Int()));
+            }
+            if (edits.Count > 0) nodes = new GraphEditCommand(graph, edits);
         }
 
         public string Description { get; }
 
         public CommandResult Execute()
         {
+            if (nodes != null)
+            {
+                var result = nodes.Execute();
+                if (result.IsFailure) return result;
+            }
             if (oldPos == null)
                 oldPos = new Dictionary<IGraphElementProcessor_Scope, Rect>();
             else
@@ -110,200 +131,58 @@ namespace Atom.GraphProcessor
                 }
             }
 
-            return CommandResult.Success();
+            return nodes?.Undo() ?? CommandResult.Success();
         }
     }
 
+#endif
     public class RemoveElementsCommand : ICommand
     {
-        private BaseGraphProcessor graph;
-        private List<IGraphElementProcessor> graphElements;
-        private HashSet<IGraphElementProcessor> graphElementsSet = new HashSet<IGraphElementProcessor>();
-        private Dictionary<BaseNodeProcessor, GroupProcessor> nodeGroups = new Dictionary<BaseNodeProcessor, GroupProcessor>();
-
+        private readonly ICommand command;
+        public string Description => "删除所选元素";
         public RemoveElementsCommand(BaseGraphProcessor graph, IGraphElementProcessor[] graphElements)
         {
-            this.graph = graph;
-            this.graphElements = new List<IGraphElementProcessor>(graphElements);
-            foreach (var graphElement in this.graphElements)
+            var items = graphElements.Distinct().ToArray();
+            var group = new CommandService.CombinedCommands();
+            var edits = new List<GraphEdit>();
+            // 先移除选中的组，撤销时先恢复成员节点，再恢复整个组。
+            foreach (var item in items)
             {
-                graphElementsSet.Add(graphElement);
-            }
-
-            for (int i = 0; i < graphElements.Length; i++)
-            {
-                var graphElement = graphElements[i];
-                switch (graphElement)
+                switch (item)
                 {
-                    case BaseNodeProcessor node:
-                    {
-                        if (graph.Groups.NodeGroupMap.TryGetValue(node.ID, out var groupProcessor))
-                        {
-                            nodeGroups[node] = groupProcessor;
-                        }
-
-                        foreach (var connection in node.Ports.Values.SelectMany(port => port.m_Connections))
-                        {
-                            if (this.graphElementsSet.Add(connection))
-                            {
-                                this.graphElements.Add(connection);
-                            }
-                        }
-
+                    case GroupProcessor g:
+                        group.Add(new CommandService.ActionCommand(() => graph.RemoveGroup(g), () => graph.AddGroup(g)));
                         break;
-                    }
+                    case StickyNoteProcessor note:
+                        group.Add(new CommandService.ActionCommand(() => graph.RemoveNote(note.ID), () => graph.AddNote(note)));
+                        break;
+                    case PlacematProcessor mat:
+                        group.Add(new CommandService.ActionCommand(() => graph.RemovePlacemat(mat.ID), () => graph.AddPlacemat(mat)));
+                        break;
+                    case BaseConnectionProcessor edge when edge.Owner == graph:
+                        edits.Add(GraphEdit.Unlink(edge));
+                        break;
                 }
             }
-
-            this.graphElements.QuickSort((a, b) => { return GetPriority(a).CompareTo(GetPriority(b)); });
+            foreach (var node in items.OfType<BaseNodeProcessor>())
+                if (graph.Nodes.TryGetValue(node.ID, out var active) && node == active)
+                    edits.Add(new GraphEdit { op = "remove", id = GraphWorkflow.Id(node.ID) });
+            if (edits.Count > 0) group.Add(new GraphEditCommand(graph, edits));
+            command = group;
         }
-
-        public string Description { get; }
-
-        public CommandResult Execute()
-        {
-            // 正向移除
-            for (int i = 0; i < graphElements.Count; i++)
-            {
-                var graphElement = graphElements[i];
-                switch (graphElement)
-                {
-                    case BaseConnectionProcessor connection:
-                    {
-                        graph.Disconnect(connection);
-                        break;
-                    }
-                    case GroupProcessor group:
-                    {
-                        graph.RemoveGroup(group);
-                        break;
-                    }
-                    case BaseNodeProcessor node:
-                    {
-                        graph.RemoveNode(node);
-                        break;
-                    }
-                    case StickyNoteProcessor stickNote:
-                    {
-                        graph.RemoveNote(stickNote.ID);
-                        break;
-                    }
-                    case PlacematProcessor placemat:
-                    {
-                        graph.RemovePlacemat(placemat.ID);
-                        break;
-                    }
-                }
-            }
-
-            return CommandResult.Success();
-        }
-
-        public CommandResult Undo()
-        {
-            // 反向添加
-            for (int i = graphElements.Count - 1; i >= 0; i--)
-            {
-                var graphElement = graphElements[i];
-                switch (graphElement)
-                {
-                    case BaseNodeProcessor node:
-                    {
-                        graph.AddNode(node);
-                        break;
-                    }
-                    case StickyNoteProcessor stickNote:
-                    {
-                        graph.AddNote(stickNote);
-                        break;
-                    }
-                    case BaseConnectionProcessor connection:
-                    {
-                        graph.RevertDisconnect(connection);
-                        break;
-                    }
-                    case GroupProcessor group:
-                    {
-                        graph.AddGroup(group);
-                        break;
-                    }
-                    case PlacematProcessor placemat:
-                    {
-                        graph.AddPlacemat(placemat);
-                        break;
-                    }
-                }
-            }
-
-            foreach (var pair in nodeGroups)
-            {
-                graph.Groups.AddNodeToGroup(pair.Value, pair.Key);
-            }
-
-            return CommandResult.Success();
-        }
-
-
-        public int GetPriority(IGraphElementProcessor graphElement)
-        {
-            switch (graphElement)
-            {
-                case BaseConnectionProcessor:
-                case GroupProcessor:
-                {
-                    return 1;
-                }
-                case BaseNodeProcessor:
-                case StickyNoteProcessor:
-                case PlacematProcessor:
-                {
-                    return 2;
-                }
-            }
-
-            return int.MaxValue;
-        }
+        public CommandResult Execute() => command.Execute();
+        public CommandResult Undo() => command.Undo();
     }
 
     public class AddNodeCommand : ICommand
     {
-        BaseGraphProcessor graph;
-        BaseNodeProcessor nodeVM;
-
-        public AddNodeCommand(BaseGraphProcessor graph, Type nodeType, InternalVector2Int position)
-        {
-            this.graph = graph;
-            this.nodeVM = graph.NewNode(nodeType, position);
-        }
-
-        public AddNodeCommand(BaseGraphProcessor graph, BaseNode node)
-        {
-            this.graph = graph;
-            this.nodeVM = ViewModelFactory.ProduceViewModel(node) as BaseNodeProcessor;
-        }
-
-        public AddNodeCommand(BaseGraphProcessor graph, BaseNodeProcessor node)
-        {
-            this.graph = graph;
-            this.nodeVM = node;
-        }
-
-        public string Description { get; }
-
-        public CommandResult Execute()
-        {
-            graph.AddNode(nodeVM);
-
-            return CommandResult.Success();
-        }
-
-
-        public CommandResult Undo()
-        {
-            graph.RemoveNode(nodeVM);
-
-            return CommandResult.Success();
-        }
+        private readonly GraphEditCommand command;
+        public AddNodeCommand(BaseGraphProcessor graph, Type type, InternalVector2Int position) : this(graph, graph.NewNode(type, position)) { }
+        public AddNodeCommand(BaseGraphProcessor graph, BaseNode node) : this(graph, (BaseNodeProcessor)ViewModelFactory.ProduceViewModel(node)) { }
+        public AddNodeCommand(BaseGraphProcessor graph, BaseNodeProcessor node) => command = new GraphEditCommand(graph, new[] { GraphEdit.Add(node) });
+        public string Description => "新增节点";
+        public CommandResult Execute() => command.Execute();
+        public CommandResult Undo() => command.Undo();
     }
 
     public class AddGroupCommand : ICommand
@@ -567,200 +446,68 @@ namespace Atom.GraphProcessor
         }
     }
 
+    // 拖线替换展开为显式断开和连接，脚本的普通 connect 仍拒绝隐式替换。
     public class ConnectCommand : ICommand
     {
         private readonly BaseGraphProcessor graph;
-
-        PortProcessor from;
-        PortProcessor to;
-        BaseConnectionProcessor connectionVM;
-        HashSet<BaseConnectionProcessor> replacedConnections = new HashSet<BaseConnectionProcessor>();
-        bool connected;
-
-        public BaseConnectionProcessor Connection
-        {
-            get { return connected ? connectionVM : null; }
-        }
+        private readonly PortProcessor from, to;
+        private readonly BaseConnectionProcessor prepared, previous;
+        private GraphEditCommand command;
+        public BaseConnectionProcessor Connection => command?.LastConnection?.Owner == graph ? command?.LastConnection : null;
+        public string Description => "连接端口";
 
         public ConnectCommand(BaseGraphProcessor graph, PortProcessor from, PortProcessor to)
         {
             this.graph = graph;
-            this.connectionVM = graph != null && from != null && to != null ? graph.NewConnection(from, to) : null;
-
             this.from = from;
             this.to = to;
         }
 
-        public ConnectCommand(BaseGraphProcessor graph, BaseConnectionProcessor connection)
-        {
-            this.graph = graph;
-            this.connectionVM = connection;
-            this.from = graph.Nodes[connection.FromNodeID].Ports[connection.FromPortName];
-            this.to = graph.Nodes[connection.ToNodeID].Ports[connection.ToPortName];
-        }
+        public ConnectCommand(BaseGraphProcessor graph, BaseConnectionProcessor edge)
+            : this(graph, graph.Nodes[edge.FromNodeID].Ports[edge.FromPortName], graph.Nodes[edge.ToNodeID].Ports[edge.ToPortName]) => prepared = edge;
 
-        public string Description { get; }
+        internal ConnectCommand(BaseGraphProcessor graph, PortProcessor from, PortProcessor to, BaseConnectionProcessor previous)
+            : this(graph, from, to) => this.previous = previous;
 
         public CommandResult Execute()
         {
-            if (graph == null || connectionVM == null)
-                return GraphCommandResults.Failure("Connection command is not initialized.");
-
-            if (!graph.CanConnect(from, to, out var error))
-                return GraphCommandResults.Failure(error);
-
-            connected = false;
-            replacedConnections.Clear();
+            if (graph == null || from == null || to == null || previous != null && previous.Owner != graph)
+                return GraphCommandResults.Failure("原连接或端口已失效。");
+            if (!graph.CanConnect(from, to, out var error)) return GraphCommandResults.Failure(error);
+            if (command != null) return command.Execute();
+            var edits = new List<GraphEdit>();
+            var removed = new HashSet<BaseConnectionProcessor>();
+            void Detach(BaseConnectionProcessor edge)
+            {
+                if (removed.Add(edge)) edits.Add(GraphEdit.Unlink(edge));
+            }
+            if (previous != null) Detach(previous);
+            foreach (var edge in to.Connections)
+            {
+                if (edge.FromPort == from && edge.ToPort == to) return GraphCommandResults.Failure("连线已存在。");
+                if (to.Capacity == BasePort.Capacity.Single) Detach(edge);
+            }
             if (from.Capacity == BasePort.Capacity.Single)
-            {
-                foreach (var connection in from.Connections)
-                {
-                    replacedConnections.Add(connection);
-                }
-            }
-
-            if (to.Capacity == BasePort.Capacity.Single)
-            {
-                foreach (var connection in to.Connections)
-                {
-                    replacedConnections.Add(connection);
-                }
-            }
-
-            foreach (var connection in replacedConnections)
-            {
-                graph.Disconnect(connection);
-            }
-
-            graph.Connect(connectionVM);
-            connected = connectionVM.Owner == graph;
-
-            // 连接未建立时，回滚前置断连，避免出现半成功状态
-            if (!connected)
-            {
-                foreach (var connection in replacedConnections)
-                {
-                    graph.RevertDisconnect(connection);
-                }
-
-                return GraphCommandResults.Failure("Connection was not established.");
-            }
-
-            return CommandResult.Success();
+                foreach (var edge in from.Connections) Detach(edge);
+            var link = GraphEdit.Link(from, to);
+            link.preparedEdge = prepared;
+            edits.Add(link);
+            command = new GraphEditCommand(graph, edits);
+            return command.Execute();
         }
 
-
-        public CommandResult Undo()
-        {
-            if (connected && connectionVM.Owner == graph)
-                graph.Disconnect(connectionVM);
-
-            // 还原
-            foreach (var connection in replacedConnections)
-            {
-                graph.RevertDisconnect(connection);
-            }
-
-            return CommandResult.Success();
-        }
+        public CommandResult Undo() => command?.Undo() ?? GraphCommandResults.Failure("连线尚未创建。");
     }
 
     public class ReconnectCommand : ICommand
     {
-        private readonly BaseGraphProcessor graph;
-        private readonly BaseConnectionProcessor oldConnection;
-        private readonly PortProcessor newFrom;
-        private readonly PortProcessor newTo;
-
-        private BaseConnectionProcessor newConnection;
-        private readonly HashSet<BaseConnectionProcessor> replacedConnections = new HashSet<BaseConnectionProcessor>();
-        private readonly bool valid;
-
+        private readonly ConnectCommand command;
         public ReconnectCommand(BaseGraphProcessor graph, BaseConnectionProcessor oldConnection, PortProcessor newFrom, PortProcessor newTo)
         {
-            this.graph = graph;
-            this.oldConnection = oldConnection;
-            this.newFrom = newFrom;
-            this.newTo = newTo;
-
-            valid = graph != null && oldConnection != null && oldConnection.Owner == graph && newFrom != null && newTo != null &&
-                    !(oldConnection.FromPort == newFrom && oldConnection.ToPort == newTo);
+            if (oldConnection != null) command = new ConnectCommand(graph, newFrom, newTo, oldConnection);
         }
-
-        public string Description { get; }
-
-        public CommandResult Execute()
-        {
-            if (!valid)
-                return GraphCommandResults.Failure("Reconnect command is not valid.");
-
-            if (!graph.CanConnect(newFrom, newTo, out var error))
-                return GraphCommandResults.Failure(error);
-
-            replacedConnections.Clear();
-            if (newFrom.Capacity == BasePort.Capacity.Single)
-            {
-                foreach (var connection in newFrom.Connections)
-                {
-                    if (connection != oldConnection)
-                        replacedConnections.Add(connection);
-                }
-            }
-
-            if (newTo.Capacity == BasePort.Capacity.Single)
-            {
-                foreach (var connection in newTo.Connections)
-                {
-                    if (connection != oldConnection)
-                        replacedConnections.Add(connection);
-                }
-            }
-
-            if (oldConnection.Owner == graph)
-                graph.Disconnect(oldConnection);
-
-            foreach (var connection in replacedConnections)
-            {
-                if (connection.Owner == graph)
-                    graph.Disconnect(connection);
-            }
-
-            if (newConnection == null)
-                newConnection = graph.NewConnection(newFrom, newTo);
-
-            graph.Connect(newConnection);
-
-            if (newConnection.Owner != graph)
-            {
-                graph.RevertDisconnect(oldConnection);
-                foreach (var connection in replacedConnections)
-                {
-                    graph.RevertDisconnect(connection);
-                }
-
-                return GraphCommandResults.Failure("Reconnection was not established.");
-            }
-
-            return CommandResult.Success();
-        }
-
-
-        public CommandResult Undo()
-        {
-            if (!valid)
-
-                return CommandResult.Success();
-
-            if (newConnection != null && newConnection.Owner == graph)
-                graph.Disconnect(newConnection);
-
-            graph.RevertDisconnect(oldConnection);
-            foreach (var connection in replacedConnections)
-            {
-                graph.RevertDisconnect(connection);
-            }
-
-            return CommandResult.Success();
-        }
+        public string Description => "重新连接";
+        public CommandResult Execute() => command?.Execute() ?? GraphCommandResults.Failure("没有原连线。");
+        public CommandResult Undo() => command?.Undo() ?? GraphCommandResults.Failure("没有原连线。");
     }
 }

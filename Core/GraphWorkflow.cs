@@ -1,0 +1,139 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+
+namespace Atom.GraphProcessor
+{
+    // 节点 ID 一律输出十进制字符串，避免 JavaScript 舍入 64 位整数。
+    [Serializable]
+    public sealed class GraphIssue
+    {
+        public string code;
+        public string message;
+        public string node;
+        public string port;
+    }
+
+    [Serializable]
+    public sealed class GraphPortInfo
+    {
+        public string name;
+        public string direction;
+        public string type;
+        public string capacity;
+        public int connections;
+    }
+
+    [Serializable]
+    public sealed class GraphNodeInfo
+    {
+        public string id;
+        public string type;
+        public string title;
+        public int x, y;
+        public Dictionary<string,object> parameters;
+        public List<GraphPortInfo> ports = new List<GraphPortInfo>();
+    }
+
+    [Serializable]
+    public sealed class GraphLinkInfo
+    {
+        public string from;
+        public string fromPort;
+        public string to;
+        public string toPort;
+    }
+
+    [Serializable]
+    public sealed class GraphReport
+    {
+        public string graphType;
+        public int nodeCount;
+        public int connectionCount;
+        public int activeConnectionCount;
+        public List<GraphIssue> issues = new List<GraphIssue>();
+        public List<GraphNodeInfo> nodes;
+        public List<GraphLinkInfo> connections;
+        public bool IsValid => issues.Count == 0;
+
+        public void Error(string code, string message, string node = null, string port = null)
+        {
+            issues.Add(new GraphIssue { code = code, message = message, node = node, port = port });
+        }
+    }
+
+    public static class GraphWorkflow
+    {
+        public static string Id(long id) => id.ToString(CultureInfo.InvariantCulture);
+
+        public static GraphNodeInfo Describe(BaseNodeProcessor node)
+        {
+            var result = new GraphNodeInfo { id = Id(node.ID), type = node.ModelType.FullName, title = node.Title };
+            result.x = node.Model.position.x;
+            result.y = node.Model.position.y;
+            var entry = (node.Owner as IGraphProfile)?.Registry.Find(node.ModelType);
+            if (entry != null)
+            {
+                result.type = entry.Key;
+                result.parameters = new Dictionary<string,object>();
+                foreach (var p in entry.Parameters.Values) result.parameters.Add(p.Name, p.Read(node.Model));
+            }
+            foreach (var port in node.Ports.Values)
+            {
+                result.ports.Add(new GraphPortInfo
+                {
+                    name = port.Name,
+                    type = port.PortType.FullName,
+                    direction = port.Direction.IsInput() ? "input" : "output",
+                    capacity = port.Capacity == BasePort.Capacity.Single ? "single" : "multi",
+                    connections = port.Connections.Count
+                });
+            }
+            result.ports.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
+            return result;
+        }
+
+        // 只读分析现有处理器。加载时可能修整数据，资产调用方应先创建工作副本。
+        public static GraphReport Inspect(BaseGraphProcessor graph, bool includeTopology = true)
+        {
+            if (graph == null) throw new ArgumentNullException(nameof(graph));
+            var report = new GraphReport
+            {
+                graphType = graph.ModelType.FullName,
+                nodeCount = graph.Nodes.Count,
+                connectionCount = graph.Model.connections.Count,
+                activeConnectionCount = graph.Connections.Count
+            };
+            var seen = new HashSet<string>();
+            void Record(string message)
+            {
+                if (!seen.Add(message)) return;
+                var end = message.IndexOf(']');
+                var code = message.StartsWith("[", StringComparison.Ordinal) && end > 1
+                    ? message.Substring(1, end - 1) : "InvalidGraph";
+                report.Error(code, message);
+            }
+            if (graph.HasUnresolvedIssues)
+                foreach (var message in graph.Diagnostics) Record(message);
+            foreach (var message in graph.ValidateModel().Messages) Record(message);
+            if (!includeTopology) return report;
+
+            report.nodes = new List<GraphNodeInfo>(graph.Nodes.Count);
+            var ids = new List<long>(graph.Nodes.Keys);
+            ids.Sort();
+            foreach (var id in ids) report.nodes.Add(Describe(graph.Nodes[id]));
+            report.connections = new List<GraphLinkInfo>();
+            // 连线顺序在部分业务图中有语义，保留原序。
+            foreach (var edge in graph.Model.connections)
+            {
+                if (edge == null) continue;
+                report.connections.Add(new GraphLinkInfo
+                {
+                    from = Id(edge.fromNode), fromPort = edge.fromPort,
+                    to = Id(edge.toNode), toPort = edge.toPort
+                });
+            }
+            return report;
+        }
+    }
+}

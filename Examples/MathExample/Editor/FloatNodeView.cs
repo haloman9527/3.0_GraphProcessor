@@ -17,7 +17,6 @@
 #endregion
 
 #if UNITY_EDITOR
-using System.Collections.ObjectModel;
 using Atom;
 using Atom.GraphProcessor.Editors;
 using UnityEditor.UIElements;
@@ -30,7 +29,7 @@ public class FloatNodeView : BaseNodeView
 
     public FloatNodeView()
     {
-        valueField = new FloatField();
+        valueField = new FloatField { isDelayed = true };
         valueField.style.marginLeft = 3;
         valueField.style.marginRight = 3;
         valueField.RegisterValueChangedCallback(OnFloatFieldChanged);
@@ -47,8 +46,6 @@ public class FloatNodeView : BaseNodeView
 
     protected override void DoUnInit()
     {
-        ObservableCollection<int> a = new ObservableCollection<int>();
-        a.Add(0);
         this.ViewModel.UnregisterValueChanged<float>(nameof(FloatNode.num), OnFloatNumChanged);
         base.DoUnInit();
     }
@@ -56,7 +53,15 @@ public class FloatNodeView : BaseNodeView
     private void OnFloatFieldChanged(ChangeEvent<float> evt)
     {
         var v = ViewModel as FloatNodeProcessor;
-        v.Value = evt.newValue;
+        var before = v.Value;
+        var after = evt.newValue;
+        if (before.Equals(after)) return;
+        try { Owner.Context.SetParameter(v, "value", after); }
+        catch (System.ArgumentException ex)
+        {
+            valueField.SetValueWithoutNotify(before);
+            Owner.Context.graphWindow.ShowNotification(new UnityEngine.GUIContent(ex.Message));
+        }
     }
 
     private void OnFloatNumChanged(ViewModel.ValueChangedArg<float> arg)

@@ -32,7 +32,7 @@ using UnityObject = UnityEngine.Object;
 namespace Atom.GraphProcessor.Editors
 {
     [EditorWindowTitle(title = "Graph Processor")]
-    public abstract class BaseGraphWindow : BaseEditorWindow
+    public abstract partial class BaseGraphWindow : BaseEditorWindow
     {
         #region Fields
 
@@ -41,26 +41,24 @@ namespace Atom.GraphProcessor.Editors
         private Toolbar toolbarRight;
         private VisualElement graphViewContainer;
         private VisualElement inspectorView;
-        private VisualElement inspectorHeader;
         private VisualElement inspectorBody;
         private VisualElement itemLibraryBody;
-        private Label inspectorTitle;
         private Label inspectorHint;
         private ListView itemLibraryList;
         private TextField itemLibrarySearch;
         private List<NodeMenuWindow.INodeEntry> itemLibraryEntries;
         private List<NodeMenuWindow.INodeEntry> itemLibraryFiltered;
-        private Foldout blackboardFoldout;
+        private VisualElement blackboardFoldout;
         private TextField blackboardKeyField;
         private TextField blackboardValueField;
         private Button blackboardSetButton;
         private Button blackboardRemoveButton;
         private ListView blackboardList;
         private readonly List<KeyValuePair<string, object>> blackboardEntries = new List<KeyValuePair<string, object>>(64);
-        private readonly List<IGraphAsset> subgraphBreadcrumbStack = new List<IGraphAsset>(8);
+        [SerializeField] private BaseGraphWindow parentWindow;
         private VisualElement breadcrumbContainer;
         private Label breadcrumbPath;
-        private Label diagnosticBadge;
+        private Button diagnosticBadge;
         private ToolbarButton breadcrumbBackButton;
 
         [SerializeField] private UnityObject unityGraphOwner;
@@ -121,8 +119,6 @@ namespace Atom.GraphProcessor.Editors
 
         protected virtual void OnGUI()
         {
-            if (this.GraphView != null && this.GraphView.Context != null)
-                this.GraphView.Context.FrameEnd();
         }
 
         public override void SaveChanges()
@@ -136,16 +132,17 @@ namespace Atom.GraphProcessor.Editors
 
         protected virtual void InitRootVisualElement()
         {
+            rootVisualElement.Clear();
             GraphProcessorEditorStyles.DefaultStyles.GraphWindowTree.CloneTree(rootVisualElement);
             rootVisualElement.name = "rootVisualContainer";
-            rootVisualElement.RegisterCallback<KeyDownEvent>(OnKeyDownCallback, TrickleDown.TrickleDown);
+            rootVisualElement.RegisterCallback<KeyDownEvent>(DispatchShortcut, TrickleDown.TrickleDown);
             rootVisualElement.styleSheets.Add(GraphProcessorEditorStyles.DefaultStyles.BasicStyle);
 
             toolbarLeft = rootVisualElement.Q<Toolbar>("ToolbarLeft", "unity-toolbar");
             toolbarCenter = rootVisualElement.Q<Toolbar>("ToolbarCenter", "unity-toolbar");
             toolbarRight = rootVisualElement.Q<Toolbar>("ToolbarRight", "unity-toolbar");
             graphViewContainer = rootVisualElement.Q("GraphViewContainer");
-            inspectorView = rootVisualElement.Q("InspectorView");
+
         }
 
         protected virtual void BeforeLoad(BaseGraphProcessor graph, IGraphOwner graphOwner, IGraphAsset graphAsset)
@@ -154,16 +151,27 @@ namespace Atom.GraphProcessor.Editors
 
         protected void Load(BaseGraphProcessor graph, IGraphOwner graphOwner, IGraphAsset graphAsset)
         {
+            LoadCore(graph, graphOwner, graphAsset, false);
+        }
+
+        private void LoadCore(BaseGraphProcessor graph, IGraphOwner graphOwner, IGraphAsset graphAsset, bool confirmed)
+        {
+            if (graph == null || (!confirmed && !CanLeaveGraph()))
+                return;
+            if (!ReferenceEquals(this.graphAsset, graphAsset))
+                parentWindow = null;
             Clear();
 
             BeforeLoad(graph, graphOwner, graphAsset);
 
             var historyLimit = Mathf.Max(50, GraphProcessorEditorSettings.CommandHistoryLimit.Value);
-            this.context = new GraphViewContext() { graphWindow = this, CommandService = new CommandService(historyLimit) };
+            this.context = new GraphViewContext(this, new GraphEditSession(graph, historyLimit));
             this.graphProcessor = graph;
             this.unityGraphOwner = graphOwner as UnityObject;
             this.graphAsset = graphAsset;
             this.unityGraphAsset = graphAsset as UnityObject;
+            sourceVersion = AssetVersion();
+            saveChangesMessage = "图有未保存的修改。关闭前是否保存？";
 
             if (unityGraphAsset)
             {
@@ -188,6 +196,7 @@ namespace Atom.GraphProcessor.Editors
             OnGridSnapActiveChanged(GraphProcessorEditorSettings.GridSnapActive.Value);
 
             AfterLoad();
+            BuildStatusBar();
         }
 
         protected virtual void AfterLoad()
@@ -204,12 +213,13 @@ namespace Atom.GraphProcessor.Editors
         protected void OnMiniMapActiveChanged(bool newValue)
         {
             graphView.MiniMapActive = newValue;
+            mapToggle?.EnableInClassList("gp-active", newValue);
         }
 
         protected void OnGridSnapActiveChanged(bool newValue)
         {
             if (togSnap != null)
-                togSnap.text = newValue ? "Snap:On" : "Snap:Off";
+                togSnap.EnableInClassList("gp-active", newValue);
         }
 
         #endregion
@@ -224,6 +234,8 @@ namespace Atom.GraphProcessor.Editors
                 graphView.UnregisterCallback<MouseUpEvent>(OnGraphMouseUpRefreshInspector);
             }
 
+            context?.Dispose();
+            ClearPanels();
             ToolbarLeft.Clear();
             ToolbarCenter.Clear();
             ToolbarRight.Clear();
@@ -265,7 +277,7 @@ namespace Atom.GraphProcessor.Editors
         // 重新加载Graph
         public virtual void Reload()
         {
-            subgraphBreadcrumbStack.Clear();
+
             if (unityGraphOwner is IGraphAssetOwner graphAssetOwner && graphAssetOwner.GraphAsset != null)
             {
                 LoadFromGraphAssetOwner(graphAssetOwner);
@@ -284,14 +296,15 @@ namespace Atom.GraphProcessor.Editors
             }
             else if (this.unityGraphAsset != null)
             {
-                AssetDatabase.OpenAsset(this.unityGraphAsset);
+                if (unityGraphAsset is IGraphAsset asset)
+                    LoadFromGraphAsset(asset);
             }
         }
 
         // 从GraphOwner加载
         public void LoadFromGraphOwner(IGraphOwner graphOwner)
         {
-            Load(graphOwner.Graph, graphOwner, (IGraphAsset)graphOwner);
+            Load(graphOwner.Graph, graphOwner, graphOwner as IGraphAsset);
         }
 
         // 从GraphAssetOwner加载
@@ -303,6 +316,8 @@ namespace Atom.GraphProcessor.Editors
         // 从Graph资源加载
         public void LoadFromGraphAsset(IGraphAsset graphAsset)
         {
+            // 先保存当前工作副本，再读取目标资产，避免重新加载时拿到旧快照。
+            if (graphAsset == null || !CanLeaveGraph()) return;
             var graphData = graphAsset.LoadCloneOrCreate(out var message);
             if (graphData == null)
             {
@@ -320,7 +335,7 @@ namespace Atom.GraphProcessor.Editors
                 return;
             }
 
-            Load(graph, null, graphAsset);
+            LoadCore(graph, null, graphAsset, true);
         }
 
         // 直接加载GraphVM对象
@@ -337,7 +352,9 @@ namespace Atom.GraphProcessor.Editors
 
         public void SetHasUnsavedChanges(bool value)
         {
+            if (hasUnsavedChanges == value) return;
             this.hasUnsavedChanges = value;
+            RefreshBreadcrumbs();
         }
 
         public virtual void OpenSubgraph(IGraphAsset subgraphAsset)
@@ -345,20 +362,34 @@ namespace Atom.GraphProcessor.Editors
             if (subgraphAsset == null)
                 return;
 
-            if (graphAsset != null)
-                subgraphBreadcrumbStack.Add(graphAsset);
-
-            LoadFromGraphAsset(subgraphAsset);
+            // 每张子图保留独立窗口、命令栈、选择和视口。循环引用只切回原窗口。
+            foreach (var open in Resources.FindObjectsOfTypeAll<BaseGraphWindow>())
+            {
+                if (ReferenceEquals(open.GraphAsset, subgraphAsset))
+                {
+                    open.Focus();
+                    return;
+                }
+            }
+            var type = GraphProcessorEditorUtil.GetViewType(subgraphAsset.GraphType);
+            var child = CreateInstance(type) as BaseGraphWindow;
+            if (!child) return;
+            child.Show();
+            child.LoadFromGraphAsset(subgraphAsset);
+            if (child.GraphProcessor == null)
+            {
+                child.Close();
+                return;
+            }
+            child.parentWindow = this;
+            child.RefreshBreadcrumbs();
+            child.Focus();
         }
 
         public virtual bool TryGoBackFromSubgraph()
         {
-            if (subgraphBreadcrumbStack.Count == 0)
-                return false;
-
-            var parent = subgraphBreadcrumbStack[subgraphBreadcrumbStack.Count - 1];
-            subgraphBreadcrumbStack.RemoveAt(subgraphBreadcrumbStack.Count - 1);
-            LoadFromGraphAsset(parent);
+            if (!parentWindow) return false;
+            parentWindow.Focus();
             return true;
         }
 
@@ -366,15 +397,72 @@ namespace Atom.GraphProcessor.Editors
 
         #region Callbacks
 
+        private Hash128 sourceVersion;
+        private Hash128 AssetVersion()
+        {
+            return unityGraphAsset && EditorUtility.IsPersistent(unityGraphAsset)
+                ? AssetDatabase.GetAssetDependencyHash(AssetDatabase.GetAssetPath(unityGraphAsset))
+                : default;
+        }
+
+        private bool CanLeaveGraph()
+        {
+            if (!hasUnsavedChanges || GraphProcessor == null) return true;
+            var action = EditorUtility.DisplayDialogComplex("切换图", "当前图有未保存的修改。", "保存并继续", "取消", "放弃修改");
+            if (action == 0)
+            {
+                if (GraphAsset == null) ShowNotification(new GUIContent("当前图没有关联资产，无法直接保存"));
+                else Save();
+            }
+            return action == 2 || !hasUnsavedChanges;
+        }
+
+        private string SaveBlockReason()
+        {
+            if (GraphProcessor == null || GraphAsset == null) return "当前图没有可写的资产。";
+            if (GraphProcessor.HasUnresolvedIssues) return "加载时发现无法还原的记录，已保护原资产。请修复原始记录后重新加载。";
+            if (unityGraphAsset && UnityEditor.SerializationUtility.HasManagedReferencesWithMissingTypes(unityGraphAsset))
+                return "资产中存在缺失类型，请先恢复脚本或类型映射。";
+            if (sourceVersion != AssetVersion()) return "磁盘资产或其依赖已更新，请先核对外部修改。";
+            if (unityGraphAsset && EditorUtility.IsPersistent(unityGraphAsset) && !AssetDatabase.IsOpenForEdit(unityGraphAsset))
+                return "资产只读，请检查版本控制和写入权限。";
+            if (GraphProcessor is IGraphProfile profile)
+                foreach (var node in GraphProcessor.Nodes.Values)
+                    if (profile.Registry.Find(node.ModelType) == null) return $"节点 {node.ID} 未在当前图注册，请检查资产类型。";
+            var validation = GraphProcessor.ValidateModel();
+            return validation.HasIssues ? validation.Messages[0] : null;
+        }
+
         protected virtual void Save()
         {
-            GraphAsset?.SaveGraph(Atom.GraphProcessor.Editors.GraphProcessorEditorUtil.Clone(GraphProcessor.Model));
-            if (UnityGraphAsset)
-                EditorUtility.SetDirty(UnityGraphAsset);
-            AssetDatabase.SaveAssets();
-            AssetDatabase.Refresh();
-
-            this.hasUnsavedChanges = false;
+            if (context?.Session.IsEditing == true) { ShowNotification(new GUIContent("请先结束当前编辑。")); return; }
+            var reason = SaveBlockReason();
+            if (reason != null)
+            {
+                EditorUtility.DisplayDialog("无法保存图", reason, "返回检查");
+                return;
+            }
+            var snapshot = GraphProcessorEditorUtil.Clone(GraphProcessor.Model);
+            if (snapshot.nodes.Count != GraphProcessor.Model.nodes.Count ||
+                snapshot.connections.Count != GraphProcessor.Model.connections.Count ||
+                GraphValidationUtil.Validate(snapshot).HasIssues)
+            {
+                EditorUtility.DisplayDialog("无法保存图", "序列化副本未通过校验，保留原资产。", "返回检查");
+                return;
+            }
+            GraphAsset.SaveGraph(snapshot);
+            if (unityGraphAsset)
+            {
+                EditorUtility.SetDirty(unityGraphAsset);
+                AssetDatabase.SaveAssetIfDirty(unityGraphAsset);
+                if (EditorUtility.IsPersistent(unityGraphAsset) && EditorUtility.IsDirty(unityGraphAsset))
+                {
+                    ShowNotification(new GUIContent("资产写入未完成，保留修改状态"));
+                    return;
+                }
+            }
+            sourceVersion = AssetVersion();
+            context.Saved();
         }
 
         private void OnPlayModeStateChanged(PlayModeStateChange obj)
@@ -403,11 +491,11 @@ namespace Atom.GraphProcessor.Editors
                 switch (evt.keyCode)
                 {
                     case KeyCode.Z:
-                        context.CommandService.Undo();
+                        NavigateHistory(evt.shiftKey);
                         evt.StopPropagation();
                         break;
                     case KeyCode.Y:
-                        context.CommandService.Redo();
+                        NavigateHistory(true);
                         evt.StopPropagation();
                         break;
                     case KeyCode.S:
@@ -480,218 +568,6 @@ namespace Atom.GraphProcessor.Editors
             }
         }
 
-        protected virtual void BuildToolBar()
-        {
-            var btnOverview = new ToolbarButton()
-            {
-                name = "btnOverview",
-                text = "Overview",
-                tooltip = "查看所有节点",
-            };
-            btnOverview.clicked += () => { GraphView.FrameAll(); };
-            ToolbarLeft.Add(btnOverview);
-
-            var togMiniMap = new ToolbarButton()
-            {
-                name = "togMiniMap",
-                text = "MiniMap",
-                tooltip = "小地图",
-            };
-            togMiniMap.clicked += () => { GraphProcessorEditorSettings.MiniMapActive.Value = !GraphProcessorEditorSettings.MiniMapActive.Value; };
-            ToolbarLeft.Add(togMiniMap);
-
-            togSnap = new ToolbarButton()
-            {
-                name = "togSnap",
-                text = GraphProcessorEditorSettings.GridSnapActive.Value ? "Snap:On" : "Snap:Off",
-                tooltip = "网格吸附",
-            };
-            togSnap.clicked += () =>
-            {
-                GraphProcessorEditorSettings.GridSnapActive.Value = !GraphProcessorEditorSettings.GridSnapActive.Value;
-            };
-            ToolbarLeft.Add(togSnap);
-
-            togInspector = new ToolbarButton()
-            {
-                name = "togInspector",
-                text = GraphProcessorEditorSettings.InspectorActive.Value ? "Inspector:On" : "Inspector:Off",
-                tooltip = "图检查器",
-            };
-            togInspector.clicked += () => { GraphProcessorEditorSettings.InspectorActive.Value = !GraphProcessorEditorSettings.InspectorActive.Value; };
-            ToolbarLeft.Add(togInspector);
-
-            togItemLibrary = new ToolbarButton()
-            {
-                name = "togItemLibrary",
-                text = GraphProcessorEditorSettings.ItemLibraryActive.Value ? "Library:On" : "Library:Off",
-                tooltip = "图项库",
-            };
-            togItemLibrary.clicked += () => { GraphProcessorEditorSettings.ItemLibraryActive.Value = !GraphProcessorEditorSettings.ItemLibraryActive.Value; };
-            ToolbarLeft.Add(togItemLibrary);
-
-            if (graphAsset != null && graphAsset is UnityObject)
-            {
-                IMGUIContainer drawName = new IMGUIContainer(() =>
-                {
-                    GUILayout.BeginHorizontal();
-                    if (unityGraphOwner != null)
-                    {
-                        EditorGUILayout.ObjectField(unityGraphOwner, typeof(UnityObject), true, GUILayout.Height(25));
-                    }
-
-                    if (unityGraphAsset != null)
-                    {
-                        EditorGUILayout.ObjectField(unityGraphAsset, typeof(UnityObject), true, GUILayout.Height(25));
-                    }
-
-                    GUILayout.Space(2);
-                    GUILayout.EndHorizontal();
-                });
-                drawName.style.height = new StyleLength(new Length(100, LengthUnit.Percent));
-                drawName.style.flexGrow = 1;
-                ToolbarCenter.Add(drawName);
-            }
-
-            BuildBreadcrumbs();
-
-            var btnReload = new ToolbarButton()
-            {
-                name = "btnReload",
-                text = "Reload",
-                tooltip = "重新加载",
-                style =
-                {
-                    width = 80,
-                    // backgroundImage = EditorGUIUtility.FindTexture("Refresh"),
-                }
-            };
-            btnReload.clicked += () => { Reload(); };
-            ToolbarRight.Add(btnReload);
-
-            var btnSave = new ToolbarButton()
-            {
-                name = "btnSave",
-                text = "Save",
-                tooltip = "保存",
-                style =
-                {
-                    width = 80,
-                    // backgroundImage = EditorGUIUtility.FindTexture("SaveActive"),
-                }
-            };
-            btnSave.clicked += Save;
-            ToolbarRight.Add(btnSave);
-
-            GraphProcessorEditorSettings.InspectorActive.OnValueChanged += OnInspectorActiveChanged;
-            GraphProcessorEditorSettings.ItemLibraryActive.OnValueChanged += OnItemLibraryActiveChanged;
-            OnInspectorActiveChanged(GraphProcessorEditorSettings.InspectorActive.Value);
-            OnItemLibraryActiveChanged(GraphProcessorEditorSettings.ItemLibraryActive.Value);
-        }
-
-        private void BuildBreadcrumbs()
-        {
-            breadcrumbContainer = new VisualElement() { name = "Breadcrumbs" };
-            breadcrumbContainer.style.flexDirection = FlexDirection.Row;
-            breadcrumbContainer.style.alignItems = Align.Center;
-            breadcrumbContainer.style.flexGrow = 1;
-            breadcrumbContainer.style.paddingLeft = 6;
-            breadcrumbContainer.style.paddingRight = 6;
-
-            breadcrumbPath = new Label();
-            breadcrumbPath.style.unityTextAlign = TextAnchor.MiddleLeft;
-            breadcrumbPath.style.flexGrow = 1;
-            breadcrumbPath.style.color = new Color(0.85f, 0.9f, 0.98f, 0.95f);
-
-            diagnosticBadge = new Label();
-            diagnosticBadge.style.marginLeft = 6;
-            diagnosticBadge.style.paddingLeft = 6;
-            diagnosticBadge.style.paddingRight = 6;
-            diagnosticBadge.style.unityFontStyleAndWeight = FontStyle.Bold;
-            diagnosticBadge.style.backgroundColor = new Color(0.55f, 0.2f, 0.15f, 0.75f);
-            diagnosticBadge.style.color = new Color(1f, 0.88f, 0.84f, 1f);
-            diagnosticBadge.style.display = DisplayStyle.None;
-
-            var btnRoot = new ToolbarButton()
-            {
-                text = "Root",
-                tooltip = "返回根图",
-            };
-            btnRoot.style.width = 56;
-            btnRoot.clicked += () =>
-            {
-                IGraphAsset rootAsset = null;
-                if (subgraphBreadcrumbStack.Count > 0)
-                    rootAsset = subgraphBreadcrumbStack[0];
-
-                subgraphBreadcrumbStack.Clear();
-                if (unityGraphOwner is IGraphAssetOwner graphAssetOwner && graphAssetOwner.GraphAsset != null)
-                    LoadFromGraphAssetOwner(graphAssetOwner);
-                else if (rootAsset != null)
-                    LoadFromGraphAsset(rootAsset);
-                else if (graphAsset != null)
-                    LoadFromGraphAsset(graphAsset);
-            };
-
-            var btnBack = new ToolbarButton()
-            {
-                text = "Back",
-                tooltip = "返回父图",
-            };
-            btnBack.style.width = 56;
-            btnBack.clicked += () => { TryGoBackFromSubgraph(); };
-            breadcrumbBackButton = btnBack;
-
-            breadcrumbContainer.Add(btnRoot);
-            breadcrumbContainer.Add(btnBack);
-            breadcrumbContainer.Add(breadcrumbPath);
-            breadcrumbContainer.Add(diagnosticBadge);
-            ToolbarCenter.Add(breadcrumbContainer);
-        }
-
-        private void RefreshBreadcrumbs()
-        {
-            if (breadcrumbPath == null)
-                return;
-
-            var ownerName = unityGraphOwner != null ? unityGraphOwner.name : "NoOwner";
-            var assetName = unityGraphAsset != null ? unityGraphAsset.name : (GraphProcessor?.ModelType?.Name ?? "Graph");
-            if (subgraphBreadcrumbStack.Count == 0)
-            {
-                breadcrumbPath.text = $"{ownerName} / {assetName}";
-            }
-            else
-            {
-                var path = ownerName;
-                for (var i = 0; i < subgraphBreadcrumbStack.Count; i++)
-                {
-                    path += " / " + (subgraphBreadcrumbStack[i] as UnityObject)?.name;
-                }
-                path += " / " + assetName;
-                breadcrumbPath.text = path;
-            }
-
-            var diagnosticCount = GraphProcessor?.Diagnostics?.Count ?? 0;
-            diagnosticBadge.text = $"Warnings: {diagnosticCount}";
-            diagnosticBadge.style.display = diagnosticCount > 0 ? DisplayStyle.Flex : DisplayStyle.None;
-            breadcrumbBackButton?.SetEnabled(subgraphBreadcrumbStack.Count > 0);
-        }
-
-        private void OnInspectorActiveChanged(bool active)
-        {
-            if (togInspector != null)
-                togInspector.text = active ? "Inspector:On" : "Inspector:Off";
-            RefreshInspectorPanel();
-        }
-
-        private void OnItemLibraryActiveChanged(bool active)
-        {
-            if (togItemLibrary != null)
-                togItemLibrary.text = active ? "Library:On" : "Library:Off";
-            RefreshInspectorPanel();
-            RefreshItemLibraryPanel();
-        }
-
         private GraphViewChange OnGraphViewChangedRefreshInspector(GraphViewChange changes)
         {
             RefreshInspectorPanel();
@@ -705,44 +581,9 @@ namespace Atom.GraphProcessor.Editors
 
         private void BuildInspectorPanel()
         {
-            if (InspectorView == null)
-                return;
-
-            InspectorView.Clear();
-            inspectorHeader = new VisualElement() { name = "InspectorHeader" };
-            inspectorHeader.style.paddingLeft = 10;
-            inspectorHeader.style.paddingRight = 10;
-            inspectorHeader.style.paddingTop = 8;
-            inspectorHeader.style.paddingBottom = 8;
-            inspectorHeader.style.borderBottomWidth = 1;
-            inspectorHeader.style.borderBottomColor = new Color(0.4f, 0.5f, 0.65f, 0.2f);
-
-            inspectorTitle = new Label("Graph Inspector");
-            inspectorTitle.style.unityFontStyleAndWeight = FontStyle.Bold;
-            inspectorHint = new Label();
-            inspectorHint.style.fontSize = 11;
-            inspectorHint.style.color = new Color(0.7f, 0.78f, 0.9f, 0.9f);
-            inspectorHeader.Add(inspectorTitle);
-            inspectorHeader.Add(inspectorHint);
-
-            inspectorBody = new VisualElement() { name = "InspectorBody" };
-            inspectorBody.style.flexGrow = 1;
-            inspectorBody.style.paddingLeft = 10;
-            inspectorBody.style.paddingRight = 10;
-            inspectorBody.style.paddingTop = 8;
-
-            itemLibraryBody = new VisualElement() { name = "ItemLibraryBody" };
-            itemLibraryBody.style.flexGrow = 1;
-            itemLibraryBody.style.paddingLeft = 10;
-            itemLibraryBody.style.paddingRight = 10;
-            itemLibraryBody.style.paddingTop = 8;
-
-            var libraryTitle = new Label("Graph Item Library");
-            libraryTitle.style.unityFontStyleAndWeight = FontStyle.Bold;
-            itemLibraryBody.Add(libraryTitle);
-
+            BuildOverlayFrames();
             itemLibrarySearch = new TextField() { name = "ItemLibrarySearch", value = string.Empty };
-            itemLibrarySearch.label = "Search";
+            itemLibrarySearch.label = "搜索";
             itemLibrarySearch.RegisterValueChangedCallback(_ => RefreshItemLibraryPanel());
             itemLibraryBody.Add(itemLibrarySearch);
 
@@ -761,23 +602,24 @@ namespace Atom.GraphProcessor.Editors
                 if (itemLibraryList.selectedIndex < 0 || itemLibraryFiltered == null || itemLibraryList.selectedIndex >= itemLibraryFiltered.Count)
                     return;
                 GraphView?.CreateNodeFromLibraryEntry(itemLibraryFiltered[itemLibraryList.selectedIndex]);
+                RefreshInspectorPanel();
             };
             itemLibraryBody.Add(itemLibraryList);
 
-            blackboardFoldout = new Foldout() { text = "Blackboard (Local Variables)", value = false };
+            blackboardFoldout = CreateOverlay("Blackboard", "黑板 · 会话变量", ToggleBlackboard);
             blackboardFoldout.style.marginTop = 8;
 
-            blackboardKeyField = new TextField() { label = "Key" };
-            blackboardValueField = new TextField() { label = "Value" };
+            blackboardKeyField = new TextField() { label = "变量" };
+            blackboardValueField = new TextField() { label = "值" };
 
             var blackboardButtonsRow = new VisualElement();
             blackboardButtonsRow.style.flexDirection = FlexDirection.Row;
             blackboardButtonsRow.style.marginTop = 2;
             blackboardButtonsRow.style.marginBottom = 4;
 
-            blackboardSetButton = new Button(OnSetBlackboardClicked) { text = "Set" };
+            blackboardSetButton = new Button(OnSetBlackboardClicked) { text = "写入" };
             blackboardSetButton.style.width = 64;
-            blackboardRemoveButton = new Button(OnRemoveBlackboardClicked) { text = "Remove" };
+            blackboardRemoveButton = new Button(OnRemoveBlackboardClicked) { text = "删除" };
             blackboardRemoveButton.style.width = 72;
             blackboardRemoveButton.style.marginLeft = 6;
 
@@ -798,7 +640,7 @@ namespace Atom.GraphProcessor.Editors
                 var pair = blackboardEntries[index];
                 label.text = $"{pair.Key} = {pair.Value}";
             };
-            blackboardList.onSelectionChange += _ =>
+            blackboardList.selectionChanged += _ =>
             {
                 var idx = blackboardList.selectedIndex;
                 if (idx < 0 || idx >= blackboardEntries.Count)
@@ -811,61 +653,36 @@ namespace Atom.GraphProcessor.Editors
             blackboardFoldout.Add(blackboardValueField);
             blackboardFoldout.Add(blackboardButtonsRow);
             blackboardFoldout.Add(blackboardList);
-            inspectorBody.Add(blackboardFoldout);
-
-            InspectorView.Add(inspectorHeader);
-            InspectorView.Add(inspectorBody);
-            InspectorView.Add(itemLibraryBody);
+            blackboardFoldout.Add(new Label("仅当前会话有效，保存图不会写入变量。") { style = { whiteSpace = WhiteSpace.Normal } });
+            RefreshBlackboardList();
+            UpdatePanels();
         }
 
         private void RefreshInspectorPanel()
         {
-            if (InspectorView == null || inspectorBody == null || GraphView == null)
+            if (inspectorBody == null || GraphView == null || !GraphProcessorEditorSettings.InspectorActive.Value)
                 return;
 
-            var showInspector = GraphProcessorEditorSettings.InspectorActive.Value;
-            var showLibrary = GraphProcessorEditorSettings.ItemLibraryActive.Value;
-            InspectorView.style.display = (showInspector || showLibrary) ? DisplayStyle.Flex : DisplayStyle.None;
-            inspectorHeader.style.display = showInspector ? DisplayStyle.Flex : DisplayStyle.None;
-            inspectorBody.style.display = showInspector ? DisplayStyle.Flex : DisplayStyle.None;
-
-            if (!showInspector)
-                return;
-
+            DisposeProperties();
             inspectorBody.Clear();
             var selectedCount = GraphView.selection.Count;
-            inspectorHint.text = selectedCount == 0 ? "Graph level properties" : $"Selected elements: {selectedCount}";
-
-            var diagnostics = GraphProcessor?.Diagnostics;
-            if (diagnostics != null && diagnostics.Count > 0)
-            {
-                var diagnosticsFoldout = new Foldout() { text = $"Missing Item / Error ({diagnostics.Count})", value = true };
-                diagnosticsFoldout.style.marginBottom = 6;
-                for (var i = 0; i < diagnostics.Count; i++)
-                {
-                    var msg = new Label($"- {diagnostics[i]}");
-                    msg.style.whiteSpace = WhiteSpace.Normal;
-                    msg.style.fontSize = 10;
-                    msg.style.color = new Color(1f, 0.72f, 0.68f, 0.95f);
-                    diagnosticsFoldout.Add(msg);
-                }
-                inspectorBody.Add(diagnosticsFoldout);
-            }
-
+            inspectorHint.text = selectedCount == 0 ? "图概览" : $"已选择 {selectedCount} 项";
+            RefreshBreadcrumbs();
             if (selectedCount == 0)
             {
-                var graphInfo = new Label($"Nodes: {GraphProcessor?.Model?.nodes?.Count ?? 0}\nConnections: {GraphProcessor?.Model?.connections?.Count ?? 0}\nGroups: {GraphProcessor?.Model?.groups?.Count ?? 0}\nNotes: {GraphProcessor?.Model?.notes?.Count ?? 0}");
-                graphInfo.text += $"\nPlacemats: {GraphProcessor?.Model?.placemats?.Count ?? 0}";
+                var graphInfo = new Label($"节点  {GraphProcessor?.Model?.nodes?.Count ?? 0}\n连线  {GraphProcessor?.Model?.connections?.Count ?? 0}\n分组  {GraphProcessor?.Model?.groups?.Count ?? 0}\n便签  {GraphProcessor?.Model?.notes?.Count ?? 0}");
+                graphInfo.text += $"\n背景区域  {GraphProcessor?.Model?.placemats?.Count ?? 0}";
                 graphInfo.style.whiteSpace = WhiteSpace.Normal;
                 graphInfo.style.color = new Color(0.82f, 0.86f, 0.95f, 0.95f);
                 inspectorBody.Add(graphInfo);
                 return;
             }
 
+            if (selectedCount > 1) AddBatchFields();
             var subgraphAssets = CollectSelectedSubgraphAssets();
             if (subgraphAssets.Count > 0)
             {
-                var sectionTitle = new Label("Subgraph Navigation");
+                var sectionTitle = new Label("关联子图");
                 sectionTitle.style.unityFontStyleAndWeight = FontStyle.Bold;
                 sectionTitle.style.marginTop = 6;
                 sectionTitle.style.marginBottom = 4;
@@ -875,7 +692,7 @@ namespace Atom.GraphProcessor.Editors
                 {
                     var subgraphAsset = subgraphAssets[i];
                     var btnOpenSubgraph = new Button(() => OpenSubgraph(subgraphAsset));
-                    btnOpenSubgraph.text = $"Open {(subgraphAsset as UnityObject)?.name ?? subgraphAsset.GraphType.Name}";
+                    btnOpenSubgraph.text = $"打开 {(subgraphAsset as UnityObject)?.name ?? subgraphAsset.GraphType.Name}";
                     btnOpenSubgraph.style.marginBottom = 2;
                     inspectorBody.Add(btnOpenSubgraph);
                 }
@@ -888,7 +705,14 @@ namespace Atom.GraphProcessor.Editors
                 title.style.marginTop = 6;
                 inspectorBody.Add(title);
                 if (item is BaseNodeView node)
-                    inspectorBody.Add(new Label($"{node.ViewModel.Title} ({node.ViewModel.ModelType.Name})"));
+                {
+                    title.text = node.ViewModel.Title;
+                    title.AddToClassList("gp-title");
+                    var meta = new Label($"{node.ViewModel.ModelType.Name}   ·   #{node.ViewModel.ID}");
+                    meta.AddToClassList("gp-meta");
+                    inspectorBody.Add(meta);
+                    if (selectedCount == 1) AddNodeProperties(node, inspectorBody);
+                }
                 else if (item is GroupView group)
                     inspectorBody.Add(new Label(group.ViewModel.GroupName));
                 else if (item is StickyNoteView note)
@@ -899,7 +723,6 @@ namespace Atom.GraphProcessor.Editors
                     inspectorBody.Add(new Label($"{connection.ViewModel.FromNodeID}:{connection.ViewModel.FromPortName} -> {connection.ViewModel.ToNodeID}:{connection.ViewModel.ToPortName}"));
             }
 
-            RefreshBlackboardList();
         }
 
         private void OnSetBlackboardClicked()
@@ -912,7 +735,22 @@ namespace Atom.GraphProcessor.Editors
                 return;
 
             var oldExists = GraphProcessor.Blackboard.TryGet(key, out object oldValue);
-            var newValue = blackboardValueField?.value ?? string.Empty;
+            object newValue = blackboardValueField?.value ?? string.Empty;
+            if (oldExists && oldValue != null && !(oldValue is string))
+            {
+                var type = oldValue.GetType();
+                if (!type.IsPrimitive || type == typeof(IntPtr) || type == typeof(UIntPtr))
+                {
+                    ShowNotification(new GUIContent("此类型仅支持查看"));
+                    return;
+                }
+                try { newValue = Convert.ChangeType(newValue, type); }
+                catch (Exception e) when (e is FormatException || e is OverflowException || e is InvalidCastException)
+                {
+                    ShowNotification(new GUIContent($"请输入有效的 {type.Name} 值"));
+                    return;
+                }
+            }
             if (oldExists && Equals(oldValue, newValue))
                 return;
 
@@ -992,7 +830,7 @@ namespace Atom.GraphProcessor.Editors
             if (itemLibraryBody == null)
                 return;
 
-            var showLibrary = GraphProcessorEditorSettings.ItemLibraryActive.Value;
+            var showLibrary = GraphProcessorEditorSettings.ItemLibraryActive.Value && !showBlackboard;
             itemLibraryBody.style.display = showLibrary ? DisplayStyle.Flex : DisplayStyle.None;
             if (!showLibrary)
                 return;
@@ -1012,7 +850,8 @@ namespace Atom.GraphProcessor.Editors
                 for (var i = 0; i < itemLibraryEntries.Count; i++)
                 {
                     var entry = itemLibraryEntries[i];
-                    if (entry.Path.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0)
+                    if (entry.Path?.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        entry.NodeType?.Name.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0)
                         itemLibraryFiltered.Add(entry);
                 }
             }

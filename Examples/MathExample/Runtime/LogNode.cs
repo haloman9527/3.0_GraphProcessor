@@ -15,7 +15,9 @@
 #endregion
 using Atom;
 using Atom.GraphProcessor;
+#if UNITY_5_3_OR_NEWER
 using UnityEngine;
+#endif
 
 [NodeMenu("Log")]
 public class LogNode : BaseNode { }
@@ -28,8 +30,15 @@ public class LogNodeProcessor : BaseNodeProcessor
         AddPort(new PortProcessor(ConstValues.FLOW_IN_PORT_NAME, BasePort.Direction.Left, BasePort.Capacity.Single));
     }
 
-    public void DebugInput()
+#if UNITY_5_3_OR_NEWER
+    public void DebugInput() => DebugInput(new GraphEvaluationContext());
+
+    public void DebugInput(GraphEvaluationContext context)
     {
-        Debug.Log(Ports[ConstValues.FLOW_IN_PORT_NAME].GetConnectionValue());
+        if (context.TryRead(Ports[ConstValues.FLOW_IN_PORT_NAME], out object value))
+            Debug.Log(value);
+        else
+            Debug.LogError(context.LastError);
     }
+#endif
 }

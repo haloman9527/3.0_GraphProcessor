@@ -52,6 +52,8 @@ namespace Atom.GraphProcessor.Editors
 
             if (propertyTree != null)
             {
+                var before = InspectorChange.Capture(view.ViewModel);
+                EditorGUI.BeginChangeCheck();
                 propertyTree.BeginDraw(false);
                 foreach (var property in propertyTree.EnumerateTree(false, true))
                 {
@@ -66,6 +68,7 @@ namespace Atom.GraphProcessor.Editors
                 }
 
                 propertyTree.EndDraw();
+                if (EditorGUI.EndChangeCheck()) before?.Commit(view.Owner.Context);
                 SourceEditor?.Repaint();
             }
         }

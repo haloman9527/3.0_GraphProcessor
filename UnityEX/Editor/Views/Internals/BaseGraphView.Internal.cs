@@ -34,6 +34,9 @@ namespace Atom.GraphProcessor.Editors
 
         private BaseGraphProcessor viewModel;
         private GraphViewContext context;
+        private const float MiniMapWidth = 208;
+        private const float MiniMapHeight = 140;
+        private const float MiniMapInset = 10;
         private MiniMap miniMap;
 
         #endregion
@@ -71,10 +74,13 @@ namespace Atom.GraphProcessor.Editors
                 {
                     miniMap = new MiniMap()
                     {
+                        // Unity 重绘时会按这两个上限重新设置外框，必须与停靠尺寸一致。
+                        maxWidth = MiniMapWidth,
+                        maxHeight = MiniMapHeight,
                         anchored = true,
                     };
-                    miniMap.SetPosition(new Rect(15, 15, 200, 200));
                     Add(miniMap);
+                    PositionMiniMap();
                 }
             }
         }
@@ -106,6 +112,33 @@ namespace Atom.GraphProcessor.Editors
             this.RegisterCallback<MouseMoveEvent>(OnMouseMoveRealtimeSnap);
             this.RegisterCallback<MouseUpEvent>(OnMouseUpRealtimeSnap);
             this.RegisterCallback<MouseCaptureOutEvent>(OnMouseCaptureOutRealtimeSnap);
+            this.RegisterCallback<GeometryChangedEvent>(evt =>
+            {
+                if (evt.oldRect.size != evt.newRect.size) PositionMiniMap();
+            });
+            this.RegisterCallback<ClickEvent>(OnCanvasClick);
+        }
+
+        private void PositionMiniMap()
+        {
+            if (miniMap == null || !miniMap.anchored || !(layout.width > 0 && layout.height > 0))
+                return;
+
+            bool visible = layout.width >= 390 && layout.height >= 300;
+            miniMap.style.display = visible ? DisplayStyle.Flex : DisplayStyle.None;
+            if (!visible) return;
+
+            miniMap.SetPosition(new Rect(layout.width - MiniMapWidth - MiniMapInset,
+                layout.height - MiniMapHeight - MiniMapInset, MiniMapWidth, MiniMapHeight));
+        }
+
+        private void OnCanvasClick(ClickEvent evt)
+        {
+            if (evt.button != 0 || evt.clickCount != 2 || evt.target != this && evt.target != contentViewContainer)
+                return;
+
+            OpenNodeMenuAt(evt.position);
+            evt.StopPropagation();
         }
 
         /// <summary>
@@ -256,6 +289,13 @@ namespace Atom.GraphProcessor.Editors
 
         private void Uninit()
         {
+            ClearPortCompatibilityPreview();
+            if (menuProvider != null)
+                UnityEngine.Object.DestroyImmediate(menuProvider);
+            menuProvider = null;
+            nodeCreationRequest = null;
+            graphViewChanged -= OnGraphViewChangedCallback;
+            viewTransformChanged -= OnViewTransformChanged;
             this.Query<GraphElement>().ForEach(element =>
             {
                 if (element is IGraphElementView bindableView)
@@ -530,7 +570,7 @@ namespace Atom.GraphProcessor.Editors
         // 标记Dirty
         public void SetDirty()
         {
-            this.Context.graphWindow?.SetHasUnsavedChanges(true);
+            this.Context?.Dirty();
         }
 
         #endregion
@@ -545,13 +585,11 @@ namespace Atom.GraphProcessor.Editors
                 case nameof(BaseGraph.pan):
                 {
                     viewTransform.position = graph.Pan.ToVector2();
-                    SetDirty();
                     break;
                 }
                 case nameof(BaseGraph.zoom):
                 {
                     viewTransform.scale = new Vector3(graph.Zoom, graph.Zoom, 1);
-                    SetDirty();
                     break;
                 }
             }
@@ -637,28 +675,35 @@ namespace Atom.GraphProcessor.Editors
             SetDirty();
         }
 
+        private NodeMenuWindow menuProvider;
+
+        private NodeMenuWindow PrepareMenu(string title)
+        {
+            if (menuProvider == null)
+            {
+                menuProvider = ScriptableObject.CreateInstance<NodeMenuWindow>();
+                menuProvider.hideFlags = HideFlags.HideAndDontSave;
+            }
+            menuProvider.Initialize(title, this);
+            BuildNodeMenu(menuProvider);
+            return menuProvider;
+        }
+
+        public void OpenNodeMenu()
+        {
+            OpenNodeMenuAt(worldBound.center);
+        }
+
+        private void OpenNodeMenuAt(Vector2 panelPosition)
+        {
+            var root = Context.graphWindow.rootVisualElement;
+            var screenPosition = Context.graphWindow.position.position + root.WorldToLocal(panelPosition);
+            NodeCreationRequest(new NodeCreationContext { screenMousePosition = screenPosition });
+        }
+
         private void NodeCreationRequest(NodeCreationContext c)
         {
-            var nodeMenu = ScriptableObject.CreateInstance<NodeMenuWindow>();
-            nodeMenu.Initialize("Nodes", this);
-
-            BuildNodeMenu(nodeMenu);
-
-            var multiLayereEntryCount = 0;
-            for (int i = 0; i < nodeMenu.entries.Count; i++)
-            {
-                if (nodeMenu.entries[i].Menu.Length > 1)
-                    multiLayereEntryCount++;
-            }
-
-            nodeMenu.entries.QuickSort((a, b) => -(a.Menu.Length.CompareTo(b.Menu.Length)));
-            // 添加边界检查，防止 multiLayereEntryCount 为 0 或等于 entries.Count 时越界
-            if (multiLayereEntryCount > 0)
-                nodeMenu.entries.QuickSort(0, multiLayereEntryCount - 1, (a, b) => String.Compare(a.Path, b.Path, StringComparison.Ordinal));
-            if (multiLayereEntryCount < nodeMenu.entries.Count)
-                nodeMenu.entries.QuickSort(multiLayereEntryCount, nodeMenu.entries.Count - 1, (a, b) => String.Compare(a.Path, b.Path, StringComparison.Ordinal));
-
-            SearchWindow.Open(new SearchWindowContext(c.screenMousePosition), nodeMenu);
+            SearchWindow.Open(new SearchWindowContext(c.screenMousePosition), PrepareMenu("创建节点"));
         }
 
         /// <summary> GraphView发生改变时调用 </summary>

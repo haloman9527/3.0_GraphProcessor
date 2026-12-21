@@ -269,7 +269,6 @@ namespace Atom.GraphProcessor.Editors
             }
             Owner.Context.Do(new AddToGroupCommand(Owner.ViewModel, this.ViewModel, nodes.ToArray()));
 
-            Owner.SetDirty();
             WithoutNotify = tmp;
         }
 
@@ -288,7 +287,6 @@ namespace Atom.GraphProcessor.Editors
             }
             Owner.Context.Do(new RemoveFromGroupCommand(Owner.ViewModel, this.ViewModel, nodes.ToArray()));
 
-            Owner.SetDirty();
             WithoutNotify = tmp;
         }
 

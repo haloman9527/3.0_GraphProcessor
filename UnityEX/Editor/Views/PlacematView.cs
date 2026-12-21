@@ -135,7 +135,8 @@ namespace Atom.GraphProcessor.Editors
             if (oldTitle == newTitle)
                 return;
 
-            m_Owner.Context.Do(() => { m_ViewModel.Title = newTitle; }, () => { m_ViewModel.Title = oldTitle; });
+            var model = m_ViewModel;
+            m_Owner.Context.Do(() => { model.Title = newTitle; }, () => { model.Title = oldTitle; });
         }
 
         private void OnTitleChanged(ViewModel.ValueChangedArg<string> arg)

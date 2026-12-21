@@ -53,6 +53,7 @@ namespace Atom.GraphProcessor
         /// 图加载/修复诊断信息
         /// </summary>
         private List<string> m_Diagnostics;
+        private readonly HashSet<string> m_Reported = new HashSet<string>();
 
         public BaseGraphProcessor(BaseGraph model)
         {
@@ -82,6 +83,7 @@ namespace Atom.GraphProcessor
             InitGroups();
             InitNotes();
             InitPlacemats();
+            HasUnresolvedIssues = m_Diagnostics.Count != 0;
         }
         
         public BaseGraph Model
@@ -126,7 +128,10 @@ namespace Atom.GraphProcessor
             get { return m_Diagnostics; }
         }
 
-        public GraphValidationResult ValidateModel()
+        // 仅加载阶段的损坏记录阻止覆盖，运行期的求值错误不影响保存。
+        public bool HasUnresolvedIssues { get; private set; }
+
+        public virtual GraphValidationResult ValidateModel()
         {
             return GraphValidationUtil.Validate(m_Model);
         }
@@ -142,7 +147,7 @@ namespace Atom.GraphProcessor
         {
             if (string.IsNullOrWhiteSpace(message))
                 return;
-            m_Diagnostics.Add(message);
+            if (m_Reported.Add(message)) m_Diagnostics.Add(message);
         }
 
         internal void AppendDiagnostics(IEnumerable<string> messages)

@@ -40,13 +40,15 @@ namespace Atom.GraphProcessor
         private void InitGroups()
         {
             this.m_Groups = new Groups();
+            var groupIds = new HashSet<long>();
             var groupedNodeIds = new HashSet<long>();
             
             for (int i = 0; i < Model.groups.Count; i++)
             {
                 var group = Model.groups[i];
-                if (group == null)
+                if (group == null || !groupIds.Add(group.id))
                 {
+                    ReportDiagnostic($"[InvalidGroup] 组为空或 ID 重复，索引 {i}。");
                     Model.groups.RemoveAt(i--);
                     continue;
                 }
@@ -124,7 +126,9 @@ namespace Atom.GraphProcessor
             get { return m_NodeGroupMap; }
         }
 
-        public void AddNodeToGroup(GroupProcessor group, BaseNodeProcessor node)
+        public void AddNodeToGroup(GroupProcessor group, BaseNodeProcessor node) => InsertNode(group, node, group.Model.nodes.Count);
+
+        internal void InsertNode(GroupProcessor group, BaseNodeProcessor node, int index)
         {
             if (m_NodeGroupMap.TryGetValue(node.ID, out var _group))
             {
@@ -140,7 +144,7 @@ namespace Atom.GraphProcessor
             }
 
             m_NodeGroupMap[node.ID] = group;
-            group.Model.nodes.Add(node.ID);
+            group.Model.nodes.Insert(index, node.ID);
             group.NotifyNodeAdded(node);
         }
 

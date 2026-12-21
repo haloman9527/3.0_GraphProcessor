@@ -31,18 +31,14 @@ public class SubNodeProcessor : BaseNodeProcessor, IGetPortValue, IGetPortValue<
     {
         AddPort(new PortProcessor("InputA", BasePort.Direction.Left, BasePort.Capacity.Single, typeof(float)));
         AddPort(new PortProcessor("InputB", BasePort.Direction.Left, BasePort.Capacity.Single, typeof(float)));
-        AddPort(new PortProcessor(ConstValues.FLOW_OUT_PORT_NAME, BasePort.Direction.Right, BasePort.Capacity.Multi, typeof(float))
+        AddPort(new DataflowPort(ConstValues.FLOW_OUT_PORT_NAME, BasePort.Direction.Right, BasePort.Capacity.Multi, typeof(float))
         {
-            HideLabel = true
+            HideLabel = true,
+            CachePerEvaluation = true
         });
     }
 
-    public object GetValue(string port)
-    {
-        var inputAValue = Ports["InputA"].GetConnectionValue<float>();
-        var inputBValue = Ports["InputB"].GetConnectionValue<float>();
-        return inputAValue - inputBValue;
-    }
+    public object GetValue(string port) => ((IGetPortValue<float>)this).GetValue(port);
 
     float IGetPortValue<float>.GetValue(string port)
     {

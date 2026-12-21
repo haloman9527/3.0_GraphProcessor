@@ -89,6 +89,8 @@ namespace Atom.GraphProcessor.Editors
         {
             styleSheets.Add(GraphProcessorEditorStyles.DefaultStyles.BaseNodeViewStyle);
 
+            // 默认 GraphView 的中间容器会裁剪边框以外的半个端口。
+            mainContainer.style.overflow = Overflow.Visible;
             var contents = mainContainer.Q("contents");
 
             nodeBorder = this.Q(name: "node-border");
@@ -137,10 +139,9 @@ namespace Atom.GraphProcessor.Editors
             this.title = ViewModel.Title;
             this.tooltip = ViewModel.Tooltip;
 
-            var color = ViewModel.TitleColor.ToColor();
-            var lum = 0.299f * color.r + 0.587f * color.g + 0.114f * color.b;
-            this.nodeLabel.style.color = lum > 0.5f && ViewModel.TitleColor.a > 0.5f ? Color.black : Color.white * 0.9f;
-            this.titleContainer.style.backgroundColor = color;
+            AddToClassList("gp-node");
+            RefreshTitleColor();
+            InstallBlueprintHeader();
 
             OnIndexChanged(-1, ViewModel.Index);
             
@@ -244,6 +245,7 @@ namespace Atom.GraphProcessor.Editors
         private void OnPortAdded(PortProcessor port)
         {
             AddPortView(port);
+            portViews[port.Name].Init();
             RefreshPorts();
             RefreshContentsHorizontalDivider();
             RefreshPortContainer();
@@ -255,6 +257,45 @@ namespace Atom.GraphProcessor.Editors
             RefreshPorts();
             RefreshContentsHorizontalDivider();
             RefreshPortContainer();
+        }
+
+        private void RefreshTitleColor()
+        {
+            var color = ViewModel.TitleColor.ToColor();
+            if (color.a == 0) color = new Color(.24f, .50f, .78f);
+            titleContainer.style.backgroundColor = Color.Lerp(new Color(.09f, .12f, .16f), color, .52f);
+            nodeLabel.style.color = Color.white;
+        }
+
+        private void InstallBlueprintHeader()
+        {
+            var shade = new VisualElement { pickingMode = PickingMode.Ignore };
+            shade.StretchToParentSize();
+            shade.generateVisualContent += ctx =>
+            {
+                var rect = shade.contentRect;
+                if (rect.width <= 0 || rect.height <= 0) return;
+                var mesh = ctx.Allocate(4, 6);
+                var light = new Color32(255, 255, 255, 10);
+                var dark = new Color32(10, 16, 26, 115);
+                void Corner(float x, float y, Color32 tint) => mesh.SetNextVertex(new Vertex
+                    { position = new Vector3(x, y, Vertex.nearZ), tint = tint });
+                Corner(0, 0, light);
+                Corner(rect.width, 0, dark);
+                Corner(rect.width, rect.height, dark);
+                Corner(0, rect.height, light);
+                mesh.SetNextIndex(0); mesh.SetNextIndex(1); mesh.SetNextIndex(2);
+                mesh.SetNextIndex(2); mesh.SetNextIndex(3); mesh.SetNextIndex(0);
+            };
+            titleContainer.Insert(0, shade);
+            if (ViewModel is IBlueprintHeader header)
+            {
+                var badge = new Label(header.Category) { pickingMode = PickingMode.Ignore };
+                badge.AddToClassList("gp-category");
+                titleContainer.Insert(titleContainer.IndexOf(nodeLabel) + 1, badge);
+                nodeIcon.image = EditorGUIUtility.IconContent(header.IconName).image;
+                nodeIcon.style.display = DisplayStyle.Flex;
+            }
         }
 
         private void OnViewModelChanged(object sender, PropertyChangedEventArgs e)
@@ -275,9 +316,7 @@ namespace Atom.GraphProcessor.Editors
                 }
                 case ConstValues.NODE_TITLE_COLOR_NAME:
                 {
-                    titleContainer.style.backgroundColor = node.TitleColor.ToColor();
-                    var lum = 0.299f * node.TitleColor.r + 0.587f * node.TitleColor.g + 0.114f * node.TitleColor.b;
-                    NodeLabel.style.color = lum > 0.5f && node.TitleColor.a > 0.5f ? Color.black : Color.white * 0.9f;
+                    RefreshTitleColor();
                     break;
                 }
                 case ConstValues.NODE_TOOLTIP_NAME:

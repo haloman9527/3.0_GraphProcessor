@@ -93,12 +93,16 @@ namespace Atom.GraphProcessor
             return nodeVM;
         }
 
-        public void AddNode(BaseNodeProcessor node)
+        public void AddNode(BaseNodeProcessor node) => InsertNode(node, m_Model.nodes.Count);
+
+        internal void InsertNode(BaseNodeProcessor node, int index)
         {
+            if (index < 0 || index > m_Model.nodes.Count) throw new ArgumentOutOfRangeException(nameof(index));
             m_Nodes.Add(node.ID, node);
-            m_Model.nodes.Add(node.Model);
+            m_Model.nodes.Insert(index, node.Model);
             node.Owner = this;
-            node.Index = m_Model.nodes.Count - 1;
+            node.Index = index;
+            for (int i = index + 1; i < m_Model.nodes.Count; i++) m_Nodes[m_Model.nodes[i].id].Index = i;
             node.Enable();
             m_GraphEvents.Publish(new AddNodeEventArgs(node));
         }
@@ -110,7 +114,7 @@ namespace Atom.GraphProcessor
 
         public void RemoveNode(BaseNodeProcessor node)
         {
-            if (node.Owner != this)
+            if (node.Owner != this || !m_Nodes.TryGetValue(node.ID, out var current) || current != node)
                 throw new InvalidOperationException("节点不属于此 Graph");
 
             if (m_Groups.NodeGroupMap.ContainsKey(node.ID))

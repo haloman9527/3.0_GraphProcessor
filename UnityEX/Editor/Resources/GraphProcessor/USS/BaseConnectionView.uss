@@ -1,14 +1,14 @@
 .edge {
-    --edge-width: 2;
+    --edge-width: 3;
     --layer: -10;
 }
 
 .edge:hover {
-    --edge-width: 7;
+    --edge-width: 4;
 }
 
 .edge:checked {
-    --edge-width: 5;
+    --edge-width: 3;
 }
 
 .flow-point {

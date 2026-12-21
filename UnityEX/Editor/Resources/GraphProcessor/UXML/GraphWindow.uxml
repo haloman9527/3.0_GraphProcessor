@@ -1,11 +1,11 @@
 <ui:UXML xmlns:ui="UnityEngine.UIElements" xmlns:uie="UnityEditor.UIElements" editor-extension-mode="False">
-    <uie:Toolbar style="height: 25px; flex-direction: row;">
-        <uie:Toolbar name="ToolbarLeft" style="height: 100%;" />
-        <uie:Toolbar name="ToolbarCenter" style="flex-grow: 1; height: 100%;" />
-        <uie:Toolbar name="ToolbarRight" style="flex-direction: row-reverse; height: 100%;" />
+    <uie:Toolbar name="GraphToolbar">
+        <uie:Toolbar name="ToolbarLeft" />
+        <uie:Toolbar name="ToolbarCenter" />
+        <uie:Toolbar name="ToolbarRight" />
     </uie:Toolbar>
-    <ui:VisualElement name="MainContainer" style="flex-grow: 1; flex-direction: row;">
-        <ui:VisualElement name="GraphViewContainer" style="flex-grow: 1;" />
-        <ui:VisualElement name="InspectorView" style="width: 320px; min-width: 260px; max-width: 420px; flex-shrink: 0;" />
+    <ui:VisualElement name="MainContainer">
+        <ui:VisualElement name="GraphViewContainer" />
     </ui:VisualElement>
+    <ui:VisualElement name="GraphStatus" />
 </ui:UXML>

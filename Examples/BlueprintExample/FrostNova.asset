@@ -1,0 +1,156 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d1f6c525889a40ca94a919197fbddad5, type: 3}
+  m_Name: FrostNova
+  m_EditorClassIdentifier: Atom.GraphProcessor::Atom.GraphProcessor.Examples.FrostGraphAsset
+  data:
+    zoom: 0.85
+    pan:
+      x: 0
+      y: 0
+    nodes:
+    - rid: 4580484560655745024
+    - rid: 4580484560655745025
+    - rid: 4580484560655745026
+    - rid: 4580484560655745027
+    - rid: 4580484560655745028
+    - rid: 4580484560655745029
+    connections:
+    - rid: 4580484560655745030
+    - rid: 4580484560655745031
+    - rid: 4580484560655745032
+    - rid: 4580484560655745033
+    - rid: 4580484560655745034
+    - rid: 4580484560655745035
+    - rid: 4580484560655745036
+    - rid: 4580484560655745037
+    groups: []
+    notes: []
+    placemats: []
+  references:
+    version: 2
+    RefIds:
+    - rid: 4580484560655745024
+      type: {class: CastSkill, ns: Atom.GraphProcessor.Examples, asm: Atom.GraphProcessor}
+      data:
+        id: 1
+        position:
+          x: 32
+          y: 88
+        cooldown: 8
+        windup: 0.3
+    - rid: 4580484560655745025
+      type: {class: QueryArea, ns: Atom.GraphProcessor.Examples, asm: Atom.GraphProcessor}
+      data:
+        id: 2
+        position:
+          x: 324
+          y: 66
+        radius: 6
+        excludeSelf: 1
+        limit: 8
+    - rid: 4580484560655745026
+      type: {class: SkillScale, ns: Atom.GraphProcessor.Examples, asm: Atom.GraphProcessor}
+      data:
+        id: 3
+        position:
+          x: 32
+          y: 418
+        amount: 120
+        growth: 1.2
+    - rid: 4580484560655745027
+      type: {class: DistanceFalloff, ns: Atom.GraphProcessor.Examples, asm: Atom.GraphProcessor}
+      data:
+        id: 4
+        position:
+          x: 324
+          y: 373
+        minimum: 0.4
+        range: 10
+    - rid: 4580484560655745028
+      type: {class: ApplyDamage, ns: Atom.GraphProcessor.Examples, asm: Atom.GraphProcessor}
+      data:
+        id: 5
+        position:
+          x: 628
+          y: 89
+        amount: 100
+        criticalMultiplier: 1.5
+        cap: 1000
+        element: "\u51B0\u971C"
+        critical: 1
+    - rid: 4580484560655745029
+      type: {class: FreezeTarget, ns: Atom.GraphProcessor.Examples, asm: Atom.GraphProcessor}
+      data:
+        id: 6
+        position:
+          x: 944
+          y: 124
+        duration: 2.5
+        stack: 0
+        maxStacks: 3
+    - rid: 4580484560655745030
+      type: {class: BaseConnection, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
+      data:
+        fromNode: 1
+        fromPort: "\u89E6\u53D1"
+        toNode: 2
+        toPort: "\u6267\u884C"
+    - rid: 4580484560655745031
+      type: {class: BaseConnection, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
+      data:
+        fromNode: 1
+        fromPort: "\u4E2D\u5FC3\u70B9"
+        toNode: 2
+        toPort: "\u4E2D\u5FC3\u70B9"
+    - rid: 4580484560655745032
+      type: {class: BaseConnection, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
+      data:
+        fromNode: 2
+        fromPort: "\u5B8C\u6210"
+        toNode: 5
+        toPort: "\u6267\u884C"
+    - rid: 4580484560655745033
+      type: {class: BaseConnection, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
+      data:
+        fromNode: 2
+        fromPort: "\u76EE\u6807\u7EC4"
+        toNode: 5
+        toPort: "\u76EE\u6807"
+    - rid: 4580484560655745034
+      type: {class: BaseConnection, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
+      data:
+        fromNode: 3
+        fromPort: "\u6570\u503C"
+        toNode: 4
+        toPort: "\u57FA\u7840\u503C"
+    - rid: 4580484560655745035
+      type: {class: BaseConnection, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
+      data:
+        fromNode: 4
+        fromPort: "\u7ED3\u679C"
+        toNode: 5
+        toPort: "\u4F24\u5BB3\u91CF"
+    - rid: 4580484560655745036
+      type: {class: BaseConnection, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
+      data:
+        fromNode: 5
+        fromPort: "\u5B8C\u6210"
+        toNode: 6
+        toPort: "\u6267\u884C"
+    - rid: 4580484560655745037
+      type: {class: BaseConnection, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
+      data:
+        fromNode: 5
+        fromPort: "\u547D\u4E2D\u7EC4"
+        toNode: 6
+        toPort: "\u76EE\u6807"

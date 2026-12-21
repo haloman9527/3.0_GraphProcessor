@@ -48,11 +48,21 @@ namespace Atom.GraphProcessor
             m_Ports = new Dictionary<string, PortProcessor>();
 
             var nodeStaticInfo = GraphProcessorUtil.GetNodeStaticInfo(m_DataType);
-            m_Title = nodeStaticInfo.Title;
-            m_Tooltip = nodeStaticInfo.Tooltip;
-            m_TitleColor = nodeStaticInfo.CustomTitleColor.Active ? nodeStaticInfo.CustomTitleColor.Value : this.m_TitleColor;
+            // 无界面宿主可以直接构造未收录到菜单缓存的节点。
+            m_Title = nodeStaticInfo?.Title ?? m_DataType.Name;
+            m_Tooltip = nodeStaticInfo?.Tooltip ?? string.Empty;
+            if (nodeStaticInfo != null && nodeStaticInfo.CustomTitleColor.Active) m_TitleColor = nodeStaticInfo.CustomTitleColor.Value;
         }
         
+        // 注册参数变更后允许节点更新标题等派生显示信息。
+        public virtual void OnParameterChanged(string name) { }
+
+        public virtual void SetParameter(GraphNodeRegistry.Parameter parameter, object value)
+        {
+            parameter.Set(Model, value);
+            OnParameterChanged(parameter.Name);
+        }
+
         public event Action<PortProcessor> onPortAdded;
         public event Action<PortProcessor> onPortRemoved;
         public event Action<int, int> onIndexChanged;

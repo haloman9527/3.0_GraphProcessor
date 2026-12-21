@@ -1,50 +1,106 @@
-.unity-text-element {
-    -unity-font-style: bold;
-}
-
-.unity-toolbar {
-    border-width: 0px;
-}
-
-.unity-toolbar #ToolbarCenter {
-    flex-grow: 1;
-}
-
-.unity-toolbar > ToolbarButton {
-    width: 80px;
-    -unity-text-align: middle-center;
-}
-
-#MainContainer {
-    flex-grow: 1;
+#GraphToolbar, #GraphStatus, #Breadcrumbs, .gp-head {
     flex-direction: row;
+    align-items: center;
+    flex-shrink: 0;
 }
-
-#GraphViewContainer {
+#GraphToolbar, #GraphStatus {
+    height: 28px;
+    background-color: #26292f;
+    padding-left: 4px;
+    padding-right: 4px;
+    color: rgb(220, 220, 220);
+}
+#GraphToolbar { flex-wrap: wrap; height: auto; min-height: 36px; }
+#GraphToolbar .unity-toolbar { border-width: 0; height: 32px; background-color: transparent; }
+#ToolbarLeft, #ToolbarRight { flex-shrink: 0; }
+#ToolbarCenter, #Breadcrumbs, #GraphPath, #GraphStatus > Label, .gp-head > Label {
     flex-grow: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
-
+#GraphToolbar ToolbarButton, #GraphStatus Button, .gp-head Button {
+    height: 26px;
+    -unity-text-align: middle-center;
+    border-radius: 2px;
+    border-width: 0;
+    margin-left: 1px;
+    margin-right: 1px;
+    padding-left: 7px;
+    padding-right: 7px;
+    background-color: #30343a;
+    color: rgb(225, 225, 225);
+}
+#GraphToolbar ToolbarButton:hover, #GraphStatus Button:hover, .gp-head Button:hover { background-color: #414852; }
+#GraphToolbar ToolbarButton.gp-active { background-color: rgb(54, 91, 125); }
+#GraphStatus Button.gp-warning { color: rgb(255,200,122); }
+#GraphToolbar ToolbarButton:disabled { opacity: 0.45; }
+#GraphPath, #GraphStatus > Label { margin-left: 8px; color: rgb(202,202,202); }
+#GraphStatus { font-size: 11px; height: 24px; }
+#MainContainer, #GraphViewContainer { flex-grow: 1; min-height: 0; overflow: hidden; }
+.gp-panel {
+    position: absolute;
+    top: 8px;
+    width: 248px;
+    max-width: 96%;
+    max-height: 65%;
+    padding: 6px 9px 10px 9px;
+    border-width: 1px;
+    border-color: rgb(8,8,8);
+    border-radius: 3px;
+    background-color: rgba(35,38,44,0.98);
+    color: rgb(224,224,224);
+    overflow: hidden;
+}
+.gp-panel Label { color: rgb(214,214,214); margin-top: 3px; margin-bottom: 3px; }
+.gp-head { border-bottom-width: 1px; border-bottom-color: rgb(65,65,65); padding-bottom: 4px; margin-bottom: 6px; }
+.gp-head > Label { -unity-font-style: bold; }
+#Blackboard, #ItemLibraryBody { left: 8px; height: 380px; }
+#MainContainer { flex-direction: row; background-color: #191c21; }
+#GraphViewContainer { flex-basis: 0; min-width: 0; }
 #InspectorView {
+    position: relative;
+    width: 302px;
+    max-width: 42%;
+    flex-shrink: 0;
+    background-color: #23262c;
     border-left-width: 1px;
-    border-left-color: rgba(120, 140, 170, 0.25);
-    background-color: rgba(20, 24, 32, 0.92);
+    border-left-color: #101215;
+    color: #dfe5ee;
+    overflow: hidden;
 }
+#InspectorView .gp-head { height: 39px; background-color: #2c3037; padding: 0 10px 0 15px; margin: 0; border-bottom-color: #16191e; }
+#InspectorView .gp-head Button { font-size: 16px; background-color: transparent; color: #acb6c4; }
+#InspectorHint { font-size: 11px; color: #9daebe; margin: 11px 15px 0 15px; }
+#InspectorBody { flex-grow: 1; flex-basis: 0; min-height: 0; padding: 0 12px 10px 12px; }
+#InspectorBody .gp-title { font-size: 15px; color: #f0f5ff; margin-bottom: 4px; }
+#InspectorBody .gp-meta { color: #99b9da; font-size: 11px; }
+#InspectorBody .gp-section { border-top-width: 1px; border-top-color: #14171b; padding: 12px 0 5px 0; margin-top: 12px; color: #c6d8ed; -unity-font-style: bold; }
+#InspectorBody .unity-base-field { min-height: 26px; margin: 3px 0; }
+#InspectorBody .unity-base-field__label { width: 86px; min-width: 60px; color: #c4cbd5; }
+#InspectorBody .unity-base-field__input, .gp-inline .unity-base-field__input { background-color: #191d23; border-width: 1px; border-color: #494f59; border-radius: 4px; color: #e5ebf4; }
+#InspectorBody .gp-link { flex-direction: row; align-items: center; margin: 3px 0; }
+#InspectorBody .gp-link > Label { width: 86px; color: #c4cbd5; }
+#InspectorBody .gp-link Button, .gp-source { height: 24px; background-color: #191d23; border-width: 1px; border-color: #414c5a; border-radius: 4px; color: #a1cfff; }
+#InspectorBody .gp-link .gp-origin { flex-grow: 1; flex-basis: 0; overflow: hidden; text-overflow: ellipsis; -unity-text-align: middle-left; }
+#InspectorBody .gp-saved { margin-left: 86px; color: #9ca8b8; font-size: 11px; }
+#MathTrace { bottom: 8px; left: 8px; top: auto; width: 390px; max-height: 45%; }
+#MathTrace Button { -unity-text-align: middle-left; }
+#MathTrace Label { white-space: normal; }
+#Issues { bottom: 6px; left: 8px; top: auto; width: 480px; max-height: 40%; }
+#Issues Label { white-space: normal; }
+.gp-panel .unity-base-field__label { min-width: 44px; width: 44px; }
+.gp-panel .unity-list-view__item { padding: 3px; }
+.hidden { display: none; visibility: hidden; }
+.highlight { background-color: rgba(60,180,220,0.85); border-radius: 7px; }
 
-.unity-toolbar #ToolbarLeft > ToolbarButton {
-    border-left-width: 0;
-}
-
-.unity-toolbar #ToolbarRight > ToolbarButton {
-    border-right-width: 0;
-}
-
-.hidden {
-    display: none;
-    visibility: hidden;
-}
-
-.highlight {
-    /* 柔和的冰蓝高亮，替代刺眼的纯青 */
-    background-color: rgba(60, 180, 220, 0.85);
-    border-radius: 7px
-}
+#EditPreview { top: 10%; left: 50%; translate: -50% 0; width: 520px; max-height: 78%; background-color: rgb(39,39,39); }
+#EditPreview ScrollView { flex-shrink: 1; min-height: 0; }
+#EditPreview Label { white-space: normal; }
+#EditPreview Label.gp-error { color: rgb(255,178,132); }
+#PreviewActions { flex-direction: row; justify-content: flex-end; flex-shrink: 0; margin-top: 8px; }
+#PreviewActions Button { min-width: 74px; height: 24px; }
+#ApplyEdit { background-color: rgb(45,99,150); color: white; }
+#ApplyEdit:hover { background-color: rgb(53,116,177); }
+#BatchFields { margin-bottom: 8px; border-bottom-width: 1px; border-bottom-color: rgb(75,75,75); padding-bottom: 8px; }

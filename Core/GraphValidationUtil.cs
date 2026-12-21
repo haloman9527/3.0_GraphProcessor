@@ -38,13 +38,6 @@ namespace Atom.GraphProcessor
                 return result;
             }
 
-            if (graph.pan == default)
-            {
-                result.Add("[InvalidGraph] Pan was default and normalized.");
-                if (repair)
-                    graph.pan = InternalVector2Int.zero;
-            }
-
             if (graph.zoom == 0)
             {
                 result.Add("[InvalidGraph] Zoom was 0 and normalized to 1.");
@@ -110,7 +103,7 @@ namespace Atom.GraphProcessor
             if (graph.connections == null)
                 return;
 
-            var connectionKeys = new HashSet<string>();
+            var connectionKeys = new HashSet<(long, string, long, string)>();
             for (var i = 0; i < graph.connections.Count; i++)
             {
                 var connection = graph.connections[i];
@@ -122,15 +115,16 @@ namespace Atom.GraphProcessor
                     continue;
                 }
 
-                if (!nodeIds.Contains(connection.fromNode) || !nodeIds.Contains(connection.toNode))
+                if (string.IsNullOrEmpty(connection.fromPort) || string.IsNullOrEmpty(connection.toPort) ||
+                    !nodeIds.Contains(connection.fromNode) || !nodeIds.Contains(connection.toNode))
                 {
-                    result.Add($"[MissingConnection] Missing endpoint node for {connection.fromNode}:{connection.fromPort}->{connection.toNode}:{connection.toPort}." + (repair ? " Removed." : string.Empty));
+                    result.Add($"[MissingConnection] Missing endpoint for {connection.fromNode}:{connection.fromPort}->{connection.toNode}:{connection.toPort}." + (repair ? " Removed." : string.Empty));
                     if (repair)
                         graph.connections.RemoveAt(i--);
                     continue;
                 }
 
-                var key = connection.fromNode + ":" + connection.fromPort + "->" + connection.toNode + ":" + connection.toPort;
+                var key = (connection.fromNode, connection.fromPort, connection.toNode, connection.toPort);
                 if (!connectionKeys.Add(key))
                 {
                     result.Add($"[DuplicateConnection] Duplicate edge {key}." + (repair ? " Later entry removed." : string.Empty));

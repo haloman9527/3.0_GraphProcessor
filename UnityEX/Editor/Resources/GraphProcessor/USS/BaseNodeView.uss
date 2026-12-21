@@ -1,21 +1,24 @@
 #node-border {
-    /* 深蓝灰色节点体，参考 Shader Graph 配色，避免纯黑 */
-    background-color: rgba(30, 35, 45, 0.92);
-    border-radius: 6px;
+    background-color: #292e35;
+    border-radius: 8px;
     border-width: 1px;
-    border-color: rgba(60, 70, 90, 0.8);
+    border-color: #444b54;
 }
 
 #selection-border {
-    border-radius: 7px;
+    border-radius: 9px;
+}
+
+.node:checked #selection-border {
+    border-color: #ffbf5d;
+    border-width: 2px;
 }
 
 #node-border > #title {
-    /* 标题栏：深蓝紫调，与节点体区分，提升层次感 */
-    background-color: rgba(45, 55, 80, 0.95);
-    border-top-left-radius: 6px;
-    border-top-right-radius: 6px;
-    height: 26px;
+    background-color: rgb(62, 62, 62);
+    border-top-left-radius: 8px;
+    border-top-right-radius: 8px;
+    height: 38px;
 }
 
 #node-border > #title > #title-input {
@@ -53,23 +56,22 @@
 }
 
 #node-border > #title > #title-icon {
-    width: 12px;
-    height: 12px;
-    margin-left: 5px;
+    width: 17px;
+    height: 17px;
+    margin-left: 10px;
     align-self: center;
     -unity-background-scale-mode: scale-to-fit;
-    visibility: hidden;
     display: none;
 }
 
 #node-border > #title > #title-label {
-    /* 柔和的浅蓝白色，可读性好且不刺眼（替代原来的粉红 #FF6387） */
-    color: rgba(200, 215, 240, 1);
+    color: rgb(227, 227, 227);
+    font-size: 14px;
+    -unity-font-style: bold;
     padding-left: 6px;
     padding-right: 5px;
     margin: 0;
     align-self: center;
-    flex-wrap: Wrap;
     flex-grow: 1;
 }
 
@@ -81,18 +83,13 @@
 #node-border > #contents > #top > #input {
     align-self: flex-start;
     margin-right: 5px;
-    /* 稍浅的深蓝灰，与节点体形成微妙层次 */
-    background-color: rgba(20, 25, 38, 0.35);
-    border-top-right-radius: 10px;
-    border-bottom-right-radius: 10px;
+    background-color: transparent;
 }
 
 #node-border > #contents > #top > #output {
     align-self: flex-start;
     margin-left: 5px;
-    background-color: rgba(20, 25, 38, 0.35);
-    border-top-left-radius: 10px;
-    border-bottom-left-radius: 10px;
+    background-color: transparent;
 }
 
 #node-border > #contents > #controls {
@@ -120,6 +117,16 @@
 }
 
 #divider {
-    /* 柔和的蓝灰分割线，替代原来刺眼的纯橙色 */
-    background-color: rgba(70, 90, 130, 0.9);
+    background-color: rgb(38, 38, 38);
 }
+
+.gp-node { min-width: 168px; overflow: visible; }
+.gp-node #node-border, .gp-node #contents, .gp-node #top, .gp-node #input, .gp-node #output,
+.gp-node #title, .gp-node #title-input, .gp-node #title-output { overflow: visible; }
+.gp-node #contents { background-color: transparent; padding: 6px 0; }
+.gp-node #top, .gp-node #input, .gp-node #output { margin: 0; padding: 0; }
+.gp-node #output { align-items: flex-end; }
+.gp-node #divider.vertical { display: none; }
+.gp-node #title-label { padding-left: 10px; }
+.gp-node .gp-category { color: #dce2ee; font-size: 11px; margin-right: 11px; -unity-text-align: middle-right; }
+.gp-node:checked #selection-border { border-color: #ffbf5d; border-width: 2px; }

@@ -28,12 +28,10 @@ public abstract class BTBaseNodeProcessor : BaseNodeProcessor
 
     public void FlowTo(string port)
     {
-        foreach (BTBaseNodeProcessor item in GetPortConnections(ConstValues.FLOW_OUT_PORT_NAME))
-        {
-            if (item == null)
-                continue;
-            
-            item.Execute();
-        }
+        if (Owner is FlowGraphProcessor graph && !string.IsNullOrEmpty(port) &&
+            Ports.TryGetValue(port, out var output) && output.Direction.IsOutput())
+            graph.Dispatch(output);
     }
+
+    internal void ExecuteStep() => Execute();
 }
