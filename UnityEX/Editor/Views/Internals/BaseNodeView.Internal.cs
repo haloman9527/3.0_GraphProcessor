@@ -76,7 +76,8 @@ namespace Atom.GraphProcessor.Editors
         public BaseGraphView Owner { get; private set; }
         public BaseNodeProcessor ViewModel { get; protected set; }
 
-        public SerializedProperty BindingProperty { get; private set; }
+        [System.Obsolete("节点不再绑定原资产，请使用 ViewModel 和 Owner.Context.Session。")]
+        public SerializedProperty BindingProperty => null;
         public IGraphElementProcessor V => ViewModel;
 
         public IReadOnlyDictionary<string, BasePortView> PortViews => portViews;
@@ -133,9 +134,16 @@ namespace Atom.GraphProcessor.Editors
             if (ViewModel.Ports.Values.Any(p => p.ValueMode == PortValueMode.OutputComputed || p.ValueMode == PortValueMode.OutputConstant))
                 AddToClassList("gp-value-node");
             InstallBlueprintHeader();
+            if (ViewModel.Definition != null)
+                foreach (var template in ViewModel.Definition.Ports.Where(t => t.Repeatable))
+                {
+                    var add = new Button(() => Owner.Context.Do(new GraphEditCommand(Owner.ViewModel,
+                        new[] { GraphEdit.AddPin(ViewModel, template.Id) })))
+                    { name = "AddPin-" + template.Id, text = "＋ 添加" + template.Label + (template.Direction.IsInput() ? "输入" : "输出") };
+                    add.AddToClassList("gp-pin-add");
+                    nodeBorder.Add(add);
+                }
 
-            OnIndexChanged(-1, ViewModel.Index);
-            
             foreach (var port in ViewModel.InPorts)
             {
                 AddPortView(port);
@@ -159,7 +167,6 @@ namespace Atom.GraphProcessor.Editors
             ViewModel.PropertyChanged += OnViewModelChanged;
             ViewModel.onPortAdded += OnPortAdded;
             ViewModel.onPortRemoved += OnPortRemoved;
-            ViewModel.onIndexChanged += OnIndexChanged;
             
             this.DoInit();
         }
@@ -174,7 +181,6 @@ namespace Atom.GraphProcessor.Editors
             ViewModel.PropertyChanged -= OnViewModelChanged;
             ViewModel.onPortAdded -= OnPortAdded;
             ViewModel.onPortRemoved -= OnPortRemoved;
-            ViewModel.onIndexChanged -= OnIndexChanged;
             this.DoUnInit();
         }
 
@@ -219,15 +225,6 @@ namespace Atom.GraphProcessor.Editors
             Owner.AddToSelection(selectables);
         }
 
-        private void OnIndexChanged(int oldIndex, int newIndex)
-        {
-            if (this.Owner.Context.graphWindow.UnityGraphAssetSO != null)
-            {
-                this.Owner.Context.graphWindow.UnityGraphAssetSO.Update();
-                this.BindingProperty = this.Owner.Context.graphWindow.UnityGraphAssetSO.FindProperty($"data.nodes.Array.data[{newIndex}]");
-            }
-        }
-
         private void OnPortAdded(PortProcessor port)
         {
             AddPortView(port);
@@ -249,7 +246,7 @@ namespace Atom.GraphProcessor.Editors
         {
             var color = ViewModel.TitleColor.ToColor();
             if (color.a == 0) color = new Color(.24f, .50f, .78f);
-            titleContainer.style.backgroundColor = ViewModel is IBlueprintHeader ? color : Color.Lerp(new Color(.09f, .12f, .16f), color, .52f);
+            titleContainer.style.backgroundColor = ViewModel.Header != null ? color : Color.Lerp(new Color(.09f, .12f, .16f), color, .52f);
             nodeLabel.style.color = Color.white;
         }
 
@@ -264,7 +261,7 @@ namespace Atom.GraphProcessor.Editors
                 var mesh = ctx.Allocate(4, 6);
                 var light = new Color32(255, 255, 255, 10);
                 var dark = new Color32(10, 16, 26, 115);
-                if (ViewModel is IBlueprintHeader)
+                if (ViewModel.Header != null)
                 {
                     light = new Color32(22, 25, 34, 115);
                     dark = new Color32(24, 29, 38, 204);
@@ -279,7 +276,7 @@ namespace Atom.GraphProcessor.Editors
                 mesh.SetNextIndex(2); mesh.SetNextIndex(3); mesh.SetNextIndex(0);
             };
             titleContainer.Insert(0, shade);
-            if (ViewModel is IBlueprintHeader header)
+            if (ViewModel.Header is IBlueprintHeader header)
             {
                 var badge = new Label(header.Category) { pickingMode = PickingMode.Ignore };
                 badge.AddToClassList("gp-category");
@@ -374,7 +371,15 @@ namespace Atom.GraphProcessor.Editors
                 BasePort.Direction.Bottom => bottomPortContainer,
                 _ => throw new System.ArgumentOutOfRangeException(nameof(port))
             };
-            if (port.IsExecution)
+            if (port.IsVariablePin)
+            {
+                int index = ViewModel.Model.pins.IndexOf(port.Name);
+                var next = container.Children().OfType<BasePortView>().FirstOrDefault(v => v.ViewModel.IsVariablePin &&
+                    ViewModel.Model.pins.IndexOf(v.ViewModel.Name) > index);
+                if (next == null) container.Add(portView);
+                else container.Insert(container.IndexOf(next), portView);
+            }
+            else if (port.IsExecution)
             {
                 int index = 0;
                 while (index < container.childCount && container[index] is BasePortView existing &&

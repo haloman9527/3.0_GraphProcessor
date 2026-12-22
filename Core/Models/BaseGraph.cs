@@ -31,6 +31,10 @@ namespace Atom.GraphProcessor
 #endif
         public List<BaseNode> nodes = new List<BaseNode>();
 #if UNITY_5_3_OR_NEWER
+        [UnityEngine.SerializeField, UnityEngine.HideInInspector]
+#endif
+        internal List<SavedNodeInfo> identities;
+#if UNITY_5_3_OR_NEWER
         [UnityEngine.SerializeReference]
 #endif
         public List<BaseConnection> connections = new List<BaseConnection>();

@@ -96,6 +96,14 @@
 .gp-node #title-label { padding-left: 10px; }
 .gp-node .gp-category { color: #dce2ee; font-size: 11px; margin-right: 11px; -unity-text-align: middle-right; }
 .gp-node:checked #selection-border { border-color: #ffbf5d; border-width: 2px; }
+.gp-node .gp-reference-ping {
+    position: absolute;
+    left: -4px; right: -4px; top: -4px; bottom: -4px;
+    border-radius: 12px;
+    border-width: 3px;
+    border-color: #ffda72;
+    background-color: rgba(255, 207, 86, 0.18);
+}
 
 .bp-card { padding: 0; margin: 0; width: 225px; min-width: 225px; max-width: 225px; border-width: 0; }
 .bp-card #node-border { width: 225px; margin: 0; padding: 0; border-width: 0; border-radius: 9px; background-color: #2b3037; }

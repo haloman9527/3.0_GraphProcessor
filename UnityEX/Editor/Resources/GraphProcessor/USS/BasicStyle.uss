@@ -65,6 +65,7 @@
 #InspectorHint { font-size: 11px; color: #9daebe; margin: 11px 15px 0 15px; }
 #InspectorBody { flex-grow: 1; flex-basis: 0; min-height: 0; padding: 0 12px 10px 12px; }
 #InspectorBody .gp-title { font-size: 15px; color: #f0f5ff; margin-bottom: 4px; }
+#InspectorBody #SelectionSummary > Label { white-space: normal; padding: 8px 0; border-bottom-width: 1px; border-bottom-color: #383d45; color: #ced4db; }
 #InspectorBody .gp-meta { color: #99b9da; font-size: 11px; }
 #InspectorBody .gp-section { border-top-width: 1px; border-top-color: #14171b; padding: 12px 0 5px 0; margin-top: 12px; color: #c6d8ed; -unity-font-style: bold; }
 #InspectorBody .unity-base-field { min-height: 26px; margin: 3px 0; }
@@ -156,7 +157,9 @@
 .bp-compact #Breadcrumbs, .bp-compact #GraphHint, .bp-compact #FocusGraph Label,
 .bp-small #OutlineToggle Label, .bp-small #GraphToolbar .bp-separator, .bp-short #SpaceKey, .bp-tiny .bp-overlay { display: none; }
 .bp-narrow #InspectorView { width: 272px; }
-.bp-compact #FocusGraph, .bp-small #OutlineToggle { max-width: 34px; }
+.bp-compact #LibraryToggle Label, .bp-compact #BlackboardToggle Label { display: none; }
+.bp-compact #LibraryToggle, .bp-compact #BlackboardToggle, .bp-compact #FocusGraph, .bp-small #OutlineToggle { max-width: 34px; }
+.bp-tight-toolbar #GraphToolbar .bp-button, .bp-tight-toolbar #GraphToolbar #AtomMenu { margin: 0; }
 .bp-short #FindNode { max-width: 87px; }
 .bp-slim-toolbar #AtomMenu Label, .bp-small #InspectToggle Label, .bp-small #TraceGraph Label { display: none; }
 .bp-slim-toolbar #GraphToolbar #AtomMenu, .bp-small #GraphToolbar #InspectToggle, .bp-small #TraceGraph { max-width: 34px; }
@@ -235,6 +238,13 @@
 .var-dot { width: 9px; height: 9px; border-radius: 5px; margin: 0 9px 0 1px; flex-shrink: 0; }
 #Blackboard .var-value.atom-number .unity-base-field__input { padding-left: 21px; padding-right: 2px; }
 #Blackboard .var-row .var-value { width: 76px; flex-basis: 76px; flex-grow: 0; }
+#Blackboard .var-vector-row { flex-direction: column; align-items: stretch; }
+.var-vector-header { flex-direction: row; align-items: center; height: 32px; flex-shrink: 0; }
+#Blackboard .var-vector-row .var-value { height: auto; min-height: 23px; width: auto; flex-basis: auto; margin: 0; }
+#InspectorBody .atom-vector { height: auto; }
+#InspectorBody .atom-vector .atom-vector-axis { margin: 0 2px; }
+#Blackboard .atom-vector > .atom-vector-inputs, #InspectorBody .atom-vector > .atom-vector-inputs, .port .gp-inline.atom-vector > .atom-vector-inputs { padding: 0; border-width: 0; background-color: transparent; }
+#Blackboard .atom-vector .atom-vector-axis .unity-base-field__input, #InspectorBody .atom-vector .atom-vector-axis .unity-base-field__input, .port .gp-inline.atom-vector .atom-vector-axis .unity-base-field__input { padding: 0 2px 0 16px; }
 #Blackboard .var-count { width: 24px; color: #91badc; height: 24px; font-size: 11px; }
 #VariableStats, #VariableHint, .var-category { color: #9daabc; padding: 6px 13px; font-size: 11px; white-space: normal; }
 #VariableHint { padding: 14px; font-size: 12px; }
@@ -249,3 +259,9 @@
 #InspectorBody #DeleteVariable:hover { background-color: #51333a; }
 #InspectorBody #OpenVariable:hover { background-color: #354354; }
 #InspectorBody #VariableReadOnly .unity-base-field__input, #InspectorBody #VariableExposed .unity-base-field__input { background-color: transparent; border-width: 0; padding: 0; }
+
+.gp-node .gp-pin-add, .gp-node .gp-pin-remove { -unity-font-style: normal; background-color: #28313a; color: #b1d6f6; border-color: #455567; border-width: 1px; border-radius: 4px; }
+.gp-node .gp-pin-add { height: 23px; margin: 2px 10px 5px 10px; font-size: 11px; }
+.gp-node .gp-pin-add:hover { background-color: #34495f; }
+.gp-node .gp-pin-remove { width: 18px; height: 18px; padding: 0; margin: 0 4px; }
+.gp-node .gp-pin-remove:hover { background-color: #613738; color: #ffd2cf; }

@@ -38,6 +38,19 @@ namespace Atom.GraphProcessor
 
         #endregion
 
+        // 所有入口在解析连线之前装配定义，保留原有 ViewModel 和动态端口。
+        public BaseNodeProcessor CreateProcessor(BaseNode model)
+        {
+            if (model is MissingGraphNode) return new BaseNodeProcessor(model)
+            {
+                Title = "缺失节点 · " + model.typeKey, TitleColor = new InternalColor(.84f, .32f, .22f),
+                Tooltip = $"#{model.id} v{model.schemaVersion}，请恢复原脚本"
+            };
+            var node = (BaseNodeProcessor)ViewModelFactory.ProduceViewModel(model);
+            node.ApplyDefinition((this as IGraphProfile)?.Registry?.Find(model.GetType()));
+            return node;
+        }
+
         private void BeginInitNodes()
         {
             this.m_Nodes = new Dictionary<long, BaseNodeProcessor>(Model.nodes.Count);
@@ -57,10 +70,13 @@ namespace Atom.GraphProcessor
                     Model.nodes.RemoveAt(index--);
                     continue;
                 }
-                var nodeProcessor = (BaseNodeProcessor)ViewModelFactory.ProduceViewModel(node);
+                var nodeProcessor = CreateProcessor(node);
+                if (nodeProcessor.InvalidPins || node.pins?.Count > 0 && nodeProcessor.Definition == null)
+                    ReportDiagnostic($"[InvalidPin] #{node.id} 可变端口重复或缺少对应声明。");
                 nodeProcessor.Owner = this;
                 nodeProcessor.Index = index;
                 m_Nodes.Add(node.id, nodeProcessor);
+                TrackVariable(nodeProcessor, true);
             }
         }
 
@@ -88,7 +104,7 @@ namespace Atom.GraphProcessor
 
         public BaseNodeProcessor AddNode(BaseNode nodeData)
         {
-            var nodeVM = ViewModelFactory.ProduceViewModel(nodeData) as BaseNodeProcessor;
+            var nodeVM = CreateProcessor(nodeData);
             AddNode(nodeVM);
             return nodeVM;
         }
@@ -97,13 +113,21 @@ namespace Atom.GraphProcessor
 
         internal void InsertNode(BaseNodeProcessor node, int index)
         {
+            GraphEditSession.RequireWrite(this);
+            if (node == null || node.Owner != null) throw new InvalidOperationException("请先从原图移除节点。");
             if (index < 0 || index > m_Model.nodes.Count) throw new ArgumentOutOfRangeException(nameof(index));
+            // 手工传入且已装配端口的处理器保留自己的取值和预览规则，撤销重插也不重建端口。
+            if (node.Ports.Count == 0 || node.Definition != null)
+                node.ApplyDefinition((this as IGraphProfile)?.Registry?.Find(node.ModelType));
             m_Nodes.Add(node.ID, node);
+            (this as IGraphProfile)?.Registry?.Find(node.ModelType)?.Stamp(node.Model);
             m_Model.nodes.Insert(index, node.Model);
             node.Owner = this;
             node.Index = index;
             for (int i = index + 1; i < m_Model.nodes.Count; i++) m_Nodes[m_Model.nodes[i].id].Index = i;
             node.Enable();
+            TrackVariable(node, true);
+            ActiveChanges?.Added.Add(node.ID);
             m_GraphEvents.Publish(new AddNodeEventArgs(node));
         }
 
@@ -114,16 +138,19 @@ namespace Atom.GraphProcessor
 
         public void RemoveNode(BaseNodeProcessor node)
         {
+            GraphEditSession.RequireWrite(this);
             if (node.Owner != this || !m_Nodes.TryGetValue(node.ID, out var current) || current != node)
                 throw new InvalidOperationException("节点不属于此 Graph");
 
+            int removedIndex = node.Index;
+            if ((uint)removedIndex >= (uint)m_Model.nodes.Count || !ReferenceEquals(m_Model.nodes[removedIndex], node.Model))
+                throw new InvalidOperationException("节点索引和工作模型不一致。");
             if (m_Groups.NodeGroupMap.ContainsKey(node.ID))
                 m_Groups.RemoveNodeFromGroup(node);
 
             Disconnect(node);
-            var removedIndex = node.Index;
             m_Nodes.Remove(node.ID);
-            m_Model.nodes.Remove(node.Model);
+            m_Model.nodes.RemoveAt(removedIndex);
             node.Disable();
             // 只更新被删除节点之后的节点 Index，避免全量遍历
             for (int index = removedIndex; index < m_Model.nodes.Count; index++)
@@ -131,6 +158,10 @@ namespace Atom.GraphProcessor
                 var nodeData = m_Model.nodes[index];
                 m_Nodes[nodeData.id].Index = index;
             }
+            TrackVariable(node, false);
+            node.Owner = null;
+            node.Index = -1;
+            ActiveChanges?.Removed.Add(node.ID);
             m_GraphEvents.Publish(new RemoveNodeEventArgs(node));
         }
 
@@ -139,7 +170,7 @@ namespace Atom.GraphProcessor
             var node = Activator.CreateInstance(nodeType) as BaseNode;
             node.id = GraphProcessorUtil.GenerateId();
             node.position = position;
-            return ViewModelFactory.ProduceViewModel(node) as BaseNodeProcessor;
+            return CreateProcessor(node);
         }
 
         public virtual BaseNodeProcessor NewNode<TNode>(InternalVector2Int position) where TNode : BaseNode, new()
@@ -149,7 +180,7 @@ namespace Atom.GraphProcessor
                 id = GraphProcessorUtil.GenerateId(),
                 position = position
             };
-            return ViewModelFactory.ProduceViewModel(node) as BaseNodeProcessor;
+            return CreateProcessor(node);
         }
 
         #endregion

@@ -2,17 +2,19 @@ using System;
 #if UNITY_5_3_OR_NEWER
 using Vector2 = UnityEngine.Vector2;
 using Vector3 = UnityEngine.Vector3;
+using Vector4 = UnityEngine.Vector4;
 using Color = UnityEngine.Color;
 #else
 using Vector2 = System.Numerics.Vector2;
 using Vector3 = System.Numerics.Vector3;
-using Color = System.Numerics.Vector4;
+using Vector4 = System.Numerics.Vector4;
+using Color = Atom.GraphProcessor.InternalColor;
 #endif
 
 namespace Atom.GraphProcessor
 {
     public enum VariableScope { Local, Input, Output }
-    public enum VariableKind { Float, Int, Bool, String, Vector2, Vector3, Color }
+    public enum VariableKind { Float, Int, Bool, String, Vector2, Vector3, Color, Vector4 }
 
     [Serializable]
     public sealed class GraphVariable
@@ -47,7 +49,7 @@ namespace Atom.GraphProcessor
             VariableKind.Float => typeof(float), VariableKind.Int => typeof(int),
             VariableKind.Bool => typeof(bool), VariableKind.String => typeof(string),
             VariableKind.Vector2 => typeof(Vector2), VariableKind.Vector3 => typeof(Vector3),
-            VariableKind.Color => typeof(Color), _ => typeof(object)
+            VariableKind.Color => typeof(Color), VariableKind.Vector4 => typeof(Vector4), _ => typeof(object)
         };
 
         public object Value
@@ -58,6 +60,7 @@ namespace Atom.GraphProcessor
                 VariableKind.Bool => boolean, VariableKind.String => text ?? string.Empty,
                 VariableKind.Vector2 => new Vector2(x, y), VariableKind.Vector3 => new Vector3(x, y, z),
                 VariableKind.Color => new Color(x, y, z, w),
+                VariableKind.Vector4 => new Vector4(x, y, z, w),
                 _ => throw new InvalidOperationException("未知变量类型。")
             };
             set
@@ -73,11 +76,13 @@ namespace Atom.GraphProcessor
 #if UNITY_5_3_OR_NEWER
                     case Vector2 v2: Components(v2.x, v2.y); break;
                     case Vector3 v3: Components(v3.x, v3.y, v3.z); break;
+                    case Vector4 v4: Components(v4.x, v4.y, v4.z, v4.w); break;
                     case Color c: Components(c.r, c.g, c.b, c.a); break;
 #else
                     case Vector2 v2: Components(v2.X, v2.Y); break;
                     case Vector3 v3: Components(v3.X, v3.Y, v3.Z); break;
-                    case Color c: Components(c.X, c.Y, c.Z, c.W); break;
+                    case Vector4 v4: Components(v4.X, v4.Y, v4.Z, v4.W); break;
+                    case Color c: Components(c.r, c.g, c.b, c.a); break;
 #endif
                 }
             }

@@ -47,6 +47,25 @@ namespace Atom.GraphProcessor.Examples
         }
     }
 
+    [Serializable]
+    public sealed class DynamicPortDemo : BaseNode
+    {
+        public bool useLimit = true;
+        public float limit = 100;
+    }
+
+    public sealed class DynamicPortDemoDefinition : NodeDefinition<DynamicPortDemo>
+    {
+        protected override void Define(NodeBuilder<DynamicPortDemo> node) => node.Key("demo.dynamic")
+            .Menu("测试/动态端口测试").Icon("config").Color(.25f, .57f, .73f).Keywords("通配", "动态", "Wildcard")
+            .Tooltip("开启限幅后可接入上限。A、B 与结果共用数据类型。下方可增加数值输入和执行分支。")
+            .FormerKey("demo.pins").Version(2).Migrate(1, 2, m => { if (!m.Has("useLimit")) m.Set("useLimit", true); })
+            .Input("启用限幅", n => n.useLimit).Input("上限", n => n.limit).When(n => n.useLimit)
+            .ParameterAlias("max", "limit").PortAlias("最大值", "上限")
+            .WildcardInput("A").WildcardInput("B").WildcardOutput("结果")
+            .VariableInputs<float>("value", "数值").VariableOutputs<ExecutionSignal>("branch", "分支");
+    }
+
     [Serializable, NodeMenu("事件/施放技能"), NodeTitle("施放技能"), NodeTitleColor(.91f,.26f,.32f)]
     public sealed class CastSkill : BaseNode { public string mode = "立即施放"; public float cooldown = 8, windup = .3f; }
     [Serializable, NodeMenu("函数/范围查询"), NodeTitle("范围查询"), NodeTitleColor(.22f,.53f,.86f)]
@@ -64,6 +83,21 @@ namespace Atom.GraphProcessor.Examples
     }
     [Serializable, NodeMenu("状态/附加冰冻"), NodeTitle("附加冰冻"), NodeTitleColor(.58f,.38f,.82f)]
     public sealed class FreezeTarget : BaseNode { public string policy = "刷新时间"; public float duration = 2.5f; public bool stack; public int maxStacks = 3; }
+
+    [Serializable]
+    public sealed class DictionaryDemoNode : BaseNode
+    {
+        public Atom.Unity.SerializableDictionary<string, int> damage = new Atom.Unity.SerializableDictionary<string, int>
+        {
+            ["冰霜"] = 120, ["火焰"] = 80, ["雷电"] = 60
+        };
+
+        // 保留普通字典作为绘制和持久化对照。
+        public System.Collections.Generic.Dictionary<string, int> damage1 = new System.Collections.Generic.Dictionary<string, int>
+        {
+            ["冰霜"] = 120, ["火焰"] = 80, ["雷电"] = 60
+        };
+    }
 
     [ViewModel(typeof(FrostGraph))]
     public sealed class FrostGraphProcessor : BaseGraphProcessor, IGraphProfile, IGraphExporter, IBlueprintDocument
@@ -111,14 +145,23 @@ namespace Atom.GraphProcessor.Examples
                 P.Bind<ApplyDamage,float>("amount", "伤害量", n => n.amount, (n,v) => n.amount = v),
                 P.Bind<ApplyDamage,string>("element", "伤害类型", n => n.element, (n,v) => n.element = v),
                 P.Bind<ApplyDamage,bool>("critical", "允许暴击", n => n.critical, (n,v) => n.critical = v),
-                P.Bind<ApplyDamage,float>("criticalMultiplier", "暴击倍率", n => n.criticalMultiplier, (n,v) => n.criticalMultiplier = v),
+                P.Bind<ApplyDamage,float>("criticalMultiplier", "暴击倍率", n => n.criticalMultiplier, (n,v) => n.criticalMultiplier = v,
+                    p => p.VisibleWhen(n => n.critical).Step(.01).Tooltip("允许暴击时生效")),
                 P.Bind<ApplyDamage,string>("resist", "抗性处理", n => n.resist, (n,v) => n.resist = v),
                 P.Bind<ApplyDamage,float>("cap", "伤害上限", n => n.cap, (n,v) => n.cap = v))
             .Register<FreezeTarget>("freeze",
                 P.Bind<FreezeTarget,float>("duration", "持续时间", n => n.duration, (n,v) => n.duration = v),
                 P.Bind<FreezeTarget,bool>("stack", "可叠加", n => n.stack, (n,v) => n.stack = v),
                 P.Bind<FreezeTarget,string>("policy", "重复施加", n => n.policy, (n,v) => n.policy = v),
-                P.Bind<FreezeTarget,int>("maxStacks", "最大层数", n => n.maxStacks, (n,v) => n.maxStacks = v));
+                P.Bind<FreezeTarget,int>("maxStacks", "最大层数", n => n.maxStacks, (n,v) => n.maxStacks = v,
+                    p => p.EnabledWhen(n => n.stack).Tooltip("开启可叠加后编辑")))
+            .Register<ComplexPropertyDemoDefinition>()
+            .Register<DynamicPortDemoDefinition>()
+            .Define<DictionaryDemoNode>(n => n.Key("dictionary-demo").Menu("测试/字典绘制测试")
+                .Icon("config").Color(.24f, .52f, .72f).Keywords("Dictionary", "测试", "字典", "map")
+                .Tooltip("选中后在右侧检查器编辑元素伤害。第一组随资产保存，第二组仅用于对照。")
+                .Property(x => x.damage, label: "元素伤害")
+                .Property(x => x.damage1, label: "普通字典（不保存）"));
     }
 
     // 示例只描述技能图的编辑结构。执行流和目标组使用独立类型，避免误连数据线。

@@ -50,6 +50,8 @@ namespace Atom.GraphProcessor
         public sealed class Node
         {
             public string id, type;
+            public int? nodeVersion;
+            public List<string> pins;
             public int x, y;
             public Dictionary<string,object> parameters = new Dictionary<string,object>();
         }
@@ -68,14 +70,8 @@ namespace Atom.GraphProcessor
             {
                 if (node?.parameters == null) throw new FormatException("节点或参数集合为空。");
                 var entry = registry.Find(node.type) ?? throw new FormatException($"未注册节点 {node.type}。");
-                var data = entry.Create();
-                data.id = GraphTransaction.ParseId(node.id);
+                var data = entry.Decode(node);
                 data.position = new InternalVector2Int(node.x, node.y);
-                foreach (var pair in node.parameters)
-                {
-                    var p = entry.Find(pair.Key) ?? throw new FormatException($"{node.id} 参数 {pair.Key} 未注册。");
-                    p.Set(data, pair.Value);
-                }
                 model.nodes.Add(data);
             }
             foreach (var edge in connections)
@@ -98,7 +94,7 @@ namespace Atom.GraphProcessor
                 var model = graph.Nodes[GraphTransaction.ParseId(info.id)].Model;
                 var entry = profile.Registry.Find(model.GetType()) ?? throw new InvalidOperationException("节点未注册。");
                 var node = new Node { id = info.id, type = entry.Key, x = model.position.x, y = model.position.y };
-                foreach (var parameter in entry.Parameters.Values) node.parameters.Add(parameter.Name, parameter.Read(model));
+                entry.Encode(model, node);
                 result.nodes.Add(node);
             }
             return result;

@@ -19,20 +19,15 @@
 using Atom;
 using Atom.GraphProcessor;
 
-[NodeTooltip("浮点数节点")]
-[NodeMenu("Float")]
-[System.Serializable, NodeTitleColor(.88f, .56f, .21f)]
+[System.Serializable]
 public class FloatNode : BaseNode
 {
     public float num;
 }
 
 [ViewModel(typeof(FloatNode))]
-public class FloatNodeProcessor : BaseNodeProcessor, IGetPortValue, IGetPortValue<float>, IBlueprintHeader
+public class FloatNodeProcessor : BaseNodeProcessor, IGetPortValue, IGetPortValue<float>
 {
-    public string Category => "常量";
-    public string IconName => "number";
-
     public FloatNode TModel { get; }
 
     public float Value
@@ -41,20 +36,7 @@ public class FloatNodeProcessor : BaseNodeProcessor, IGetPortValue, IGetPortValu
         set => SetFieldValue(ref TModel.num, value, nameof(FloatNode.num));
     }
 
-    public override void SetParameter(GraphNodeRegistry.Parameter parameter, object value)
-    {
-        if (parameter.Name == "value") Value = (float)parameter.Normalize(value);
-        else base.SetParameter(parameter, value);
-    }
-
-    public FloatNodeProcessor(FloatNode model) : base(model)
-    {
-        TModel = model;
-        AddPort(new DataflowPort(ConstValues.FLOW_OUT_PORT_NAME, BasePort.Direction.Right, BasePort.Capacity.Multi, typeof(float))
-        {
-            CachePerEvaluation = true
-        }.BindValue(PortValueMode.OutputConstant, "value", "Value"));
-    }
+    public FloatNodeProcessor(FloatNode model) : base(model, MathWorkflow.Registry.Find(typeof(FloatNode))) => TModel = model;
 
     public object GetValue(string port)
     {

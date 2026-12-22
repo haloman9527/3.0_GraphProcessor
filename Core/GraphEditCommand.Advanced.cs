@@ -14,7 +14,7 @@ namespace Atom.GraphProcessor
             if (e.op != "layout" && e.op != "setMany" && e.ids != null) throw new ArgumentException("此操作不接受 ids。");
             if (e.op == "replace")
             {
-                if (edge || position || e.value != null || e.parameter != null) throw new ArgumentException("replace 仅接受 id 和 type。");
+                if (edge || position || e.HasValue || e.parameter != null) throw new ArgumentException("replace 仅接受 id 和 type。");
                 Replace(e, report);
                 return true;
             }
@@ -31,13 +31,13 @@ namespace Atom.GraphProcessor
                             if (!graph.Nodes.ContainsKey(GraphTransaction.ParseId(key))) { report.Error("MissingNode", "所选节点不存在。", key); return true; }
                     if (e.op == "layout")
                     {
-                        if (e.value != null || e.parameter != null) throw new ArgumentException("layout 仅接受可选的 ids。");
+                        if (e.HasValue || e.parameter != null) throw new ArgumentException("layout 仅接受可选的 ids。");
                         e.expanded = GraphLayout.Arrange(graph, e.ids?.Select(GraphTransaction.ParseId), e.layoutSizes);
                         e.layoutSizes = null;
                     }
                     else
                     {
-                        if (e.ids == null || string.IsNullOrEmpty(e.parameter) || e.value == null) throw new ArgumentException("setMany 需要 ids、parameter 和 value。");
+                        if (e.ids == null || string.IsNullOrEmpty(e.parameter) || !e.HasValue) throw new ArgumentException("setMany 需要 ids、parameter 和 value。");
                         Type common = null;
                         foreach (var key in e.ids)
                         {
@@ -78,10 +78,12 @@ namespace Atom.GraphProcessor
             var toIndex = old.ToPort.m_Connections.IndexOf(old);
             var a = old.FromNode.Position;
             var b = old.ToNode.Position;
+            var add = new GraphEdit { op = "add", type = e.type, id = e.id, parameter = e.parameter,
+                x = e.x ?? (int)(((long)a.x + b.x) / 2), y = e.y ?? (int)(((long)a.y + b.y) / 2) };
+            if (e.HasValue) add.value = e.value;
             return new[]
             {
-                new GraphEdit { op = "add", type = e.type, id = e.id, value = e.value, parameter = e.parameter,
-                    x = e.x ?? (int)(((long)a.x + b.x) / 2), y = e.y ?? (int)(((long)a.y + b.y) / 2) },
+                add,
                 GraphEdit.Unlink(old),
                 new GraphEdit { op = "connect", from = e.from, fromPort = e.fromPort, to = e.id, toPort = e.input, insertion = (index, raw, fromIndex, 0) },
                 new GraphEdit { op = "connect", from = e.id, fromPort = e.output, to = e.to, toPort = e.toPort, insertion = (index + 1, raw + 1, 0, toIndex) }
@@ -104,9 +106,9 @@ namespace Atom.GraphProcessor
                 foreach (var parameter in registry.Find(old.ModelType).Parameters.Values)
                 {
                     var dest = entry.Find(parameter.Name);
-                    if (dest?.ValueType == parameter.ValueType) dest.Set(model, parameter.Read(old.Model));
+                    if (dest?.ValueType == parameter.ValueType) dest.Set(model, GraphRuntimeUtil.CloneValue(parameter.Read(old.Model)));
                 }
-                e.preparedNode = (BaseNodeProcessor)ViewModelFactory.ProduceViewModel(model);
+                e.preparedNode = graph.CreateProcessor(model);
             }
             var replacement = e.preparedNode;
             var links = graph.Connections.Where(c => c.FromNodeID == id || c.ToNodeID == id).ToArray();

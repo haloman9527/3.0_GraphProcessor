@@ -37,6 +37,7 @@ namespace Atom.GraphProcessor
         private ValueCommand<T> Property<TNode,T>(TNode model, Expression<Func<TNode,T>> select, IValueSnapshot<T> snapshot)
             where TNode : BaseNode
         {
+            if (model is GraphVariableNode) throw new ArgumentException("变量节点结构受保护，请通过 GraphVariables.Rebind 更换引用。");
             var node = Resolve(model);
             var path = new Stack<MemberInfo>();
             Expression current = select.Body;
@@ -81,9 +82,23 @@ namespace Atom.GraphProcessor
                 return (T)v;
             }
             var name = string.Join(".", chain.Select(m => m.Name));
-            var parameter = (Graph as IGraphProfile)?.Registry.Find(model.GetType())?.Find(name);
+            var definition = (Graph as IGraphProfile)?.Registry.Find(model.GetType());
+            // 嵌套写入只修改父参数的副本，沿用节点声明中的校验、通知和别名。
+            var parent = chain.Length > 1 ? definition?.FindMember(chain[0].Name) : null;
+            if (parent != null)
+            {
+                void WriteNested(T value)
+                {
+                    var copy = GraphRuntimeUtil.CloneValue(parent.Read(model)) ??
+                        throw new InvalidOperationException($"成员 {chain[0].Name} 为空。");
+                    Write(copy, 1, value);
+                    node.SetParameter(parent, copy);
+                }
+                return new ValueCommand<T>(this, model, parent.Name, Read, WriteNested, snapshot);
+            }
+            var parameter = definition?.FindMember(name);
             if (parameter != null && parameter.ValueType == typeof(T))
-                return new ValueCommand<T>(this, model, name, () => (T)parameter.Read(model), v => node.SetParameter(parameter, v), snapshot);
+                return new ValueCommand<T>(this, model, parameter.Name, () => (T)parameter.Read(model), v => node.SetParameter(parameter, v), snapshot);
             return new ValueCommand<T>(this, model, name, Read, v => { Write(model, 0, v); node.OnParameterChanged(name); }, snapshot);
         }
 
@@ -98,7 +113,7 @@ namespace Atom.GraphProcessor
             GraphVariable ResolveVariable() => GraphVariables.Find(Graph, id) ?? throw new ArgumentException("变量已移除。");
             // 撤销改名或修改属性后，变量实例可能已替换。始终按稳定 ID 解析。
             return new ValueCommand<object>(this, null, "修改变量 · " + ResolveVariable().name,
-                () => ResolveVariable().Value, value => ResolveVariable().Value = value, null).Begin();
+                () => ResolveVariable().Value, value => ResolveVariable().Value = value, null, id).Begin();
         }
 
         public IGraphValueEdit<object> BeginParameterEdit(BaseNodeProcessor node, string name)
@@ -118,10 +133,10 @@ namespace Atom.GraphProcessor
             return command.Set(copy);
         }
 
-        private sealed class ValueCommand<T> : IGraphCommand, IGraphValueEdit<T>
+        private sealed class ValueCommand<T> : GraphCommand, IGraphValueEdit<T>, IValueChange
         {
             private readonly GraphEditSession owner;
-            public BaseGraphProcessor Target => owner.Graph;
+            public override BaseGraphProcessor Target => owner.Graph;
             private readonly BaseNode model;
             private readonly Func<T> read;
             private readonly Action<T> write;
@@ -129,8 +144,10 @@ namespace Atom.GraphProcessor
             private readonly T before;
             private T after;
             private bool touched;
-            public string Description { get; }
-            internal ValueCommand(GraphEditSession owner, BaseNode model, string name, Func<T> read, Action<T> write, IValueSnapshot<T> snapshot)
+            private readonly string fieldName, variableId;
+            private ChangeBuffer lastPreview;
+            public override string Description { get; }
+            internal ValueCommand(GraphEditSession owner, BaseNode model, string name, Func<T> read, Action<T> write, IValueSnapshot<T> snapshot, string variableId = null)
             {
                 this.owner = owner;
                 this.model = model;
@@ -138,73 +155,86 @@ namespace Atom.GraphProcessor
                 this.write = write;
                 this.snapshot = snapshot ?? Snapshot<T>.Default;
                 Description = model == null ? name : $"修改 #{model.id} · {name}";
+                fieldName = name;
+                this.variableId = variableId;
                 before = this.snapshot.Capture(read());
             }
             internal T CopyCurrent() => snapshot.Restore(before);
             internal CommandResult Set(T value)
             {
-                if (EqualityComparer<T>.Default.Equals(read(), value)) return CommandResult.Success();
+                if (owner.Blocked) return Fail("会话已关闭或正在处理通知。");
+                if (GraphRuntimeUtil.SameValue(read(), value)) return CommandResult.Success();
                 after = snapshot.Capture(value);
                 return owner.Execute(this);
             }
             private CommandResult Apply(T value)
             {
-                if (model != null) owner.Resolve(model);
+                var node = model == null ? null : owner.Resolve(model);
+                var title = node?.Title;
                 var previous = snapshot.Capture(read());
                 try { write(snapshot.Restore(value)); }
-                catch
+                catch (Exception error)
                 {
-                    write(snapshot.Restore(previous));
+                    try { if (!GraphRuntimeUtil.SameValue(previous, read())) write(snapshot.Restore(previous)); }
+                    catch (Exception restore) { return owner.Fault(error.Message + " 回滚失败：" + restore.Message); }
                     throw;
+                }
+                if (node == null) owner.changes.Variable(owner.Graph, variableId);
+                else
+                {
+                    owner.changes.Fields.Add((node.ID, fieldName));
+                    owner.changes.Titles |= title != node.Title;
                 }
                 return CommandResult.Success();
             }
-            CommandResult ICommand.Execute() => Apply(after);
-            CommandResult ICommand.Undo() => Apply(before);
+            internal override CommandResult ExecuteCore() => Apply(after);
+            internal override CommandResult UndoCore() => Apply(before);
             internal IGraphValueEdit<T> Begin()
             {
                 owner.RequireIdle();
                 owner.gesture = this;
-                owner.HistoryChanged?.Invoke();
+                owner.NotifyHistory();
                 return this;
             }
             public CommandResult Update(T value)
             {
-                if (owner.gesture != this || owner.IsApplying) return Fail("连续修改已结束或正在执行。");
-                if (EqualityComparer<T>.Default.Equals(read(), value)) return CommandResult.Success();
+                if (owner.gesture != this || owner.Blocked) return Fail("连续修改已结束或正在执行。");
+                if (GraphRuntimeUtil.SameValue(read(), value)) return CommandResult.Success();
                 var result = owner.Run(() => Apply(value));
                 if (result.IsSuccess)
                 {
                     touched = true;
-                    owner.previewDirty = !EqualityComparer<T>.Default.Equals(before, read());
+                    lastPreview = owner.changes;
+                    owner.previewDirty = !GraphRuntimeUtil.SameValue(before, read());
                     owner.Notify(GraphEditAction.Preview, Description);
                 }
                 return result;
             }
             public CommandResult Commit()
             {
-                if (owner.gesture != this || owner.IsApplying) return Fail("连续修改已结束或正在执行。");
-                if (!touched || EqualityComparer<T>.Default.Equals(before, read())) return Cancel();
+                if (owner.gesture != this || owner.Blocked) return Fail("连续修改已结束或正在执行。");
+                if (!touched || GraphRuntimeUtil.SameValue(before, read())) return Cancel();
                 after = snapshot.Capture(read());
                 owner.gesture = null;
                 owner.previewDirty = false;
-                return owner.Register(this, Description);
+                owner.changes = lastPreview;
+                return owner.Register(Bind(), Description);
             }
             public CommandResult Cancel()
             {
-                if (owner.gesture != this || owner.IsApplying) return Fail("连续修改已结束或正在执行。");
+                if (owner.gesture != this || owner.Blocked) return Fail("连续修改已结束或正在执行。");
                 var result = touched ? owner.Run(() => Apply(before)) : CommandResult.Success();
                 if (result.IsSuccess)
                 {
                     owner.gesture = null;
                     owner.previewDirty = false;
-                    owner.Notify(GraphEditAction.Cancel, Description);
+                    owner.Notify(GraphEditAction.Cancel, Description, touched ? owner.changes : new ChangeBuffer());
                 }
                 return result;
             }
             public void Dispose()
             {
-                if (owner.gesture == this && Cancel().IsFailure) throw new InvalidOperationException("取消连续修改失败。");
+                if (!owner.IsFaulted && owner.gesture == this && Cancel().IsFailure) throw new InvalidOperationException("取消连续修改失败。");
             }
         }
     }

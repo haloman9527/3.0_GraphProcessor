@@ -22,14 +22,14 @@ public sealed class MathRun
 public static class MathWorkflow
 {
     public static GraphNodeRegistry Registry { get; } = new GraphNodeRegistry()
-        .Register<FloatNode>("FloatNode", GraphNodeRegistry.Parameter.Bind<FloatNode,float>("value", "数值", n => n.num, (n,v) => n.num = v))
-        .Register<AddNode>("AddNode",
-            GraphNodeRegistry.Parameter.Bind<AddNode,float>("inputA", "A", n => n.inputA, (n,v) => n.inputA = v),
-            GraphNodeRegistry.Parameter.Bind<AddNode,float>("inputB", "B", n => n.inputB, (n,v) => n.inputB = v))
-        .Register<SubNode>("SubNode",
-            GraphNodeRegistry.Parameter.Bind<SubNode,float>("inputA", "A", n => n.inputA, (n,v) => n.inputA = v),
-            GraphNodeRegistry.Parameter.Bind<SubNode,float>("inputB", "B", n => n.inputB, (n,v) => n.inputB = v))
-        .Register<LogNode>("LogNode");
+        .Define<FloatNode>(node => node.Menu("Float").Tooltip("浮点数节点").Category("常量")
+            .Icon("number").Color(.88f, .56f, .21f).Keywords("浮点数", "fds", "常量", "数值")
+            .ConstantOutput(n => n.num, label: "Value", parameter: "value", parameterLabel: "数值",
+                configure: p => p.Step(.05).Tooltip("左右拖动调值，Shift 加速，Esc 取消")))
+        .Register<AddNodeDefinition>()
+        .Register<SubNodeDefinition>()
+        .Define<LogNode>(node => node.Menu("Log").Category("输出").Icon("log")
+            .Keywords("调试", "输出", "日志", "rz", "debug").RequiredInput<object>(ConstValues.FLOW_IN_PORT_NAME));
 
     public static string ResultPort(Type model) => model == typeof(LogNode) ? ConstValues.FLOW_IN_PORT_NAME : null;
 

@@ -19,16 +19,13 @@ using Atom.GraphProcessor;
 using UnityEngine;
 #endif
 
-[NodeMenu("Log")]
+[System.Serializable]
 public class LogNode : BaseNode { }
 
 [ViewModel(typeof(LogNode))]
 public class LogNodeProcessor : BaseNodeProcessor
 {
-    public LogNodeProcessor(BaseNode model) : base(model)
-    {
-        AddPort(new PortProcessor(ConstValues.FLOW_IN_PORT_NAME, BasePort.Direction.Left, BasePort.Capacity.Single));
-    }
+    public LogNodeProcessor(BaseNode model) : base(model, MathWorkflow.Registry.Find(typeof(LogNode))) { }
 
 #if UNITY_5_3_OR_NEWER
     public void DebugInput() => DebugInput(new GraphEvaluationContext());

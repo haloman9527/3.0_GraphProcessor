@@ -23,6 +23,7 @@ namespace Atom.GraphProcessor
         public string capacity;
         public string valueMode, parameter;
         public bool execution;
+        public bool active, wildcard, variablePin;
         public int connections;
     }
 
@@ -81,7 +82,7 @@ namespace Atom.GraphProcessor
             {
                 result.type = entry.Key;
                 result.parameters = new Dictionary<string,object>();
-                foreach (var p in entry.Parameters.Values) result.parameters.Add(p.Name, p.Read(node.Model));
+                foreach (var p in entry.Parameters.Values) result.parameters.Add(p.Name, GraphRuntimeUtil.CloneValue(p.Read(node.Model)));
             }
             if (node.Model is GraphVariableNode variable)
                 result.parameters = new Dictionary<string, object> { ["variableId"] = variable.variableId, ["write"] = variable.write };
@@ -96,10 +97,19 @@ namespace Atom.GraphProcessor
                     valueMode = port.ValueMode.ToString(),
                     parameter = port.ParameterName,
                     execution = port.IsExecution,
+                    active = port.IsActive, wildcard = port.IsWildcard, variablePin = port.IsVariablePin,
                     connections = port.Connections.Count
                 });
             }
-            result.ports.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
+            if (node.Model.pins?.Count > 0)
+            {
+                var order = new Dictionary<string, int>();
+                foreach (var pin in node.Model.pins)
+                    if (pin != null) order[pin] = order.Count;
+                result.ports.Sort((a, b) => a.variablePin && b.variablePin && order.TryGetValue(a.name, out int x) && order.TryGetValue(b.name, out int y)
+                    ? x.CompareTo(y) : a.variablePin != b.variablePin ? a.variablePin.CompareTo(b.variablePin) : string.CompareOrdinal(a.name, b.name));
+            }
+            else result.ports.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
             return result;
         }
 
@@ -112,8 +122,9 @@ namespace Atom.GraphProcessor
                 graphType = graph.ModelType.FullName,
                 nodeCount = graph.Nodes.Count,
                 connectionCount = graph.Model.connections.Count,
-                activeConnectionCount = graph.Connections.Count
+                activeConnectionCount = 0
             };
+            foreach (var edge in graph.Connections) if (edge.IsActive) report.activeConnectionCount++;
             var seen = new HashSet<string>();
             void Record(string message)
             {

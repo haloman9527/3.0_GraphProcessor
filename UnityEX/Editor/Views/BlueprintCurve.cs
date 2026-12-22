@@ -11,9 +11,9 @@ namespace Atom.GraphProcessor.Editors
             var field = (context.Session.Graph as IGraphProfile)?.Registry.Find(node.ModelType)?.Find("curve");
             var chart = new VisualElement { name = "CurvePreview", pickingMode = PickingMode.Ignore };
             chart.AddToClassList("bp-curve");
-            void Repaint(GraphChangeSet change) => chart.MarkDirtyRepaint();
-            chart.RegisterCallback<AttachToPanelEvent>(_ => context.Session.Changed += Repaint);
-            chart.RegisterCallback<DetachFromPanelEvent>(_ => context.Session.Changed -= Repaint);
+            void Repaint(GraphChangeSet change) { if (change.HasDirectChange(node.ID)) chart.MarkDirtyRepaint(); }
+            chart.RegisterCallback<AttachToPanelEvent>(_ => context.Watch(node.ID, Repaint));
+            chart.RegisterCallback<DetachFromPanelEvent>(_ => context.Unwatch(node.ID, Repaint));
             chart.generateVisualContent += ctx =>
             {
                 var p = ctx.painter2D;

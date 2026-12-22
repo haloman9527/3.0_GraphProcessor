@@ -22,7 +22,7 @@ using System.Collections.Generic;
 namespace Atom.GraphProcessor
 {
     [ViewModel(typeof(BaseNode))]
-    public class BaseNodeProcessor : ViewModel, IGraphElementProcessor, IGraphElementProcessor_Scope
+    public partial class BaseNodeProcessor : ViewModel, IGraphElementProcessor, IGraphElementProcessor_Scope
     {
         private BaseNode m_Data;
         private Type m_DataType;
@@ -37,6 +37,29 @@ namespace Atom.GraphProcessor
         private BaseGraphProcessor m_Owner;
         private int m_Index;
         
+        public GraphNodeRegistry.Definition Definition { get; private set; }
+        public IBlueprintHeader Header => Definition?.Presentation ?? this as IBlueprintHeader;
+
+        protected BaseNodeProcessor(BaseNode model, GraphNodeRegistry.Definition definition) : this(model)
+        {
+            ApplyDefinition(definition);
+        }
+
+        internal void ApplyDefinition(GraphNodeRegistry.Definition definition)
+        {
+            if (definition?.Presentation == null || ReferenceEquals(Definition, definition)) return;
+            if (Definition != null || definition.ModelType != ModelType)
+                throw new InvalidOperationException($"节点 {ModelType.Name} 与当前图的定义不一致。");
+            foreach (var port in definition.Ports)
+                if (m_Ports.ContainsKey(port.Id)) throw new InvalidOperationException($"{ModelType.Name} 重复创建端口 {port.Id}。");
+            Definition = definition;
+            var display = definition.Presentation;
+            m_Title = display.Title;
+            m_Tooltip = display.Tooltip;
+            m_TitleColor = display.Color;
+            BuildPorts(definition);
+        }
+
         public BaseNodeProcessor(BaseNode model)
         {
             m_Data = model;
@@ -59,7 +82,10 @@ namespace Atom.GraphProcessor
 
         public virtual void SetParameter(GraphNodeRegistry.Parameter parameter, object value)
         {
+            GraphEditSession.RequireWrite(Owner);
             parameter.Set(Model, value);
+            RefreshConditions();
+            if (parameter.MemberName != null) OnPropertyChanged(parameter.MemberName);
             OnParameterChanged(parameter.Name);
         }
 
@@ -91,7 +117,12 @@ namespace Atom.GraphProcessor
         public virtual InternalVector2Int Position
         {
             get => Model.position;
-            set => SetFieldValue(ref Model.position, value, nameof(BaseNode.position));
+            set
+            {
+                if (Model.position == value) return;
+                GraphEditSession.RequireWrite(Owner);
+                SetFieldValue(ref Model.position, value, nameof(BaseNode.position));
+            }
         }
 
         public virtual string Title
@@ -180,6 +211,7 @@ namespace Atom.GraphProcessor
 
             foreach (var connection in port.Connections)
             {
+                if (!connection.IsActive) continue;
                 yield return port.Direction.IsInput() ? connection.FromNode : connection.ToNode;
             }
         }
@@ -193,6 +225,7 @@ namespace Atom.GraphProcessor
 
         public void AddPort(PortProcessor port)
         {
+            GraphEditSession.RequireWrite(Owner);
             m_Ports.Add(port.Name, port);
             switch (port.Direction)
             {
@@ -211,6 +244,8 @@ namespace Atom.GraphProcessor
             }
 
             port.Owner = this;
+            port.RefreshCondition();
+            if (Owner?.ActiveChanges != null) Owner.ActiveChanges.Full = true;
             onPortAdded?.Invoke(port);
         }
 
@@ -224,6 +259,7 @@ namespace Atom.GraphProcessor
 
         public void RemovePort(PortProcessor port)
         {
+            GraphEditSession.RequireWrite(Owner);
             if (port.Owner != this)
                 return;
             if (Owner != null)
@@ -245,6 +281,7 @@ namespace Atom.GraphProcessor
                 }
             }
 
+            if (Owner?.ActiveChanges != null) Owner.ActiveChanges.Full = true;
             onPortRemoved?.Invoke(port);
         }
 

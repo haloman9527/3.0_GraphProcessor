@@ -3,11 +3,13 @@ using System.Collections.Generic;
 #if UNITY_5_3_OR_NEWER
 using Vector2 = UnityEngine.Vector2;
 using Vector3 = UnityEngine.Vector3;
+using Vector4 = UnityEngine.Vector4;
 using Color = UnityEngine.Color;
 #else
 using Vector2 = System.Numerics.Vector2;
 using Vector3 = System.Numerics.Vector3;
-using Color = System.Numerics.Vector4;
+using Vector4 = System.Numerics.Vector4;
+using Color = Atom.GraphProcessor.InternalColor;
 #endif
 
 namespace Atom.GraphProcessor
@@ -56,11 +58,13 @@ namespace Atom.GraphProcessor
 #if UNITY_5_3_OR_NEWER
                     case Vector2 a: item.components = new[] { a.x, a.y }; break;
                     case Vector3 b: item.components = new[] { b.x, b.y, b.z }; break;
+                    case Vector4 d: item.components = new[] { d.x, d.y, d.z, d.w }; break;
                     case Color c: item.components = new[] { c.r, c.g, c.b, c.a }; break;
 #else
                     case Vector2 a: item.components = new[] { a.X, a.Y }; break;
                     case Vector3 b: item.components = new[] { b.X, b.Y, b.Z }; break;
-                    case Color c: item.components = new[] { c.X, c.Y, c.Z, c.W }; break;
+                    case Vector4 d: item.components = new[] { d.X, d.Y, d.Z, d.W }; break;
+                    case Color c: item.components = new[] { c.r, c.g, c.b, c.a }; break;
 #endif
                     default: item.value = v.Value; break;
                 }
@@ -78,6 +82,7 @@ namespace Atom.GraphProcessor
                 {
                     VariableKind.Vector2 when components?.Length == 2 => new Vector2(components[0], components[1]),
                     VariableKind.Vector3 when components?.Length == 3 => new Vector3(components[0], components[1], components[2]),
+                    VariableKind.Vector4 when components?.Length == 4 => new Vector4(components[0], components[1], components[2], components[3]),
                     VariableKind.Color when components?.Length == 4 => new Color(components[0], components[1], components[2], components[3]),
                     VariableKind.Float when value is float || value is double || value is int || value is long => Convert.ToSingle(value),
                     VariableKind.Int when value is long || value is int => Convert.ToInt32(value),
@@ -126,8 +131,7 @@ namespace Atom.GraphProcessor
                 else
                 {
                     var entry = profile.Registry.Find(model.GetType()) ?? throw new FormatException($"节点 {model.id} 未注册。");
-                    node.type = entry.Key;
-                    foreach (var p in entry.Parameters.Values) node.parameters.Add(p.Name, p.Read(model));
+                    entry.Encode(model, node);
                 }
                 doc.nodes.Add(node);
             }
@@ -154,6 +158,8 @@ namespace Atom.GraphProcessor
                 BaseNode model;
                 if (node.type == "$get" || node.type == "$set")
                 {
+                    if (node.pins?.Count > 0 || node.nodeVersion.HasValue && node.nodeVersion != 1)
+                        throw new FormatException($"变量节点 {node.id} 的版本或端口无效。");
                     if (node.parameters.Count != 1 || !node.parameters.TryGetValue("variableId", out var key) ||
                         !(key is string id) || !byId.TryGetValue(id, out var definition)) throw new FormatException($"无效的变量引用 {node.id}。");
                     model = new GraphVariableNode { variableId = id, kind = definition.kind, write = node.type == "$set" };
@@ -161,12 +167,7 @@ namespace Atom.GraphProcessor
                 else
                 {
                     var entry = registry.Find(node.type) ?? throw new FormatException($"节点 {node.type} 未注册。");
-                    model = entry.Create();
-                    foreach (var pair in node.parameters)
-                    {
-                        var p = entry.Find(pair.Key) ?? throw new FormatException($"节点 {node.id} 不支持参数 {pair.Key}。");
-                        p.Set(model, pair.Value);
-                    }
+                    model = entry.Decode(node);
                 }
                 model.id = GraphTransaction.ParseId(node.id);
                 model.position = new InternalVector2Int(node.x, node.y);

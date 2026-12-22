@@ -16,31 +16,28 @@
 using Atom;
 using Atom.GraphProcessor;
 
-[NodeTooltip("加法节点")]
-[NodeMenu("Add")]
-[System.Serializable, NodeTitleColor(.21f, .64f, .44f)]
+[System.Serializable]
 public class AddNode : BaseNode
 {
     public float inputA, inputB;
 }
 
-[ViewModel(typeof(AddNode))]
-public class AddNodeProcessor : BaseNodeProcessor, IGetPortValue, IGetPortValue<float>, IBlueprintHeader
+public sealed class AddNodeDefinition : NodeDefinition<AddNode>
 {
-    public string Category => "纯函数";
-    public string IconName => "plus";
-
-    public AddNodeProcessor(BaseNode model) : base(model)
+    protected override void Define(NodeBuilder<AddNode> node)
     {
-        AddPort(new PortProcessor("InputA", BasePort.Direction.Left, BasePort.Capacity.Single, typeof(float))
-            .BindValue(PortValueMode.InputDefault, "inputA", "A"));
-        AddPort(new PortProcessor("InputB", BasePort.Direction.Left, BasePort.Capacity.Single, typeof(float))
-            .BindValue(PortValueMode.InputDefault, "inputB", "B"));
-        AddPort(new DataflowPort(ConstValues.FLOW_OUT_PORT_NAME, BasePort.Direction.Right, BasePort.Capacity.Multi, typeof(float))
-        {
-            CachePerEvaluation = true
-        }.BindValue(PortValueMode.OutputComputed, label: "Result"));
+        node.Menu("Add").Category("纯函数").Color(.21f, .64f, .44f)
+            .Icon("plus").Tooltip("加法节点").Keywords("+", "加法", "求和", "jf", "jiafa", "math", "数学")
+            .Input("InputA", n => n.inputA, "A")
+            .Input("InputB", n => n.inputB, "B")
+            .Output<float>(ConstValues.FLOW_OUT_PORT_NAME, "Result", cache: true);
     }
+}
+
+[ViewModel(typeof(AddNode))]
+public class AddNodeProcessor : BaseNodeProcessor, IGetPortValue, IGetPortValue<float>
+{
+    public AddNodeProcessor(BaseNode model) : base(model, MathWorkflow.Registry.Find(typeof(AddNode))) { }
 
     public object GetValue(string port) => ((IGetPortValue<float>)this).GetValue(port);
 

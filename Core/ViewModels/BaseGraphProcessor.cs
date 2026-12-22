@@ -55,6 +55,15 @@ namespace Atom.GraphProcessor
         private List<string> m_Diagnostics;
         private readonly HashSet<string> m_Reported = new HashSet<string>();
 
+        // 由当前宿主创建预览，避免同一数据类在不同宿主中被工厂解析成另一种处理器。
+        // 依赖运行时注册表或其他构造参数的宿主应重写此方法并传递相同的配置。
+        public virtual BaseGraphProcessor CreatePreviewProcessor(BaseGraph model)
+        {
+            var constructor = GetType().GetConstructor(new[] { model.GetType() });
+            if (constructor == null) throw new System.InvalidOperationException($"{GetType().Name} 需要重写 CreatePreviewProcessor。");
+            return (BaseGraphProcessor)constructor.Invoke(new object[] { model });
+        }
+
         public BaseGraphProcessor(BaseGraph model)
         {
             if (model == null)
@@ -76,6 +85,8 @@ namespace Atom.GraphProcessor
             m_Blackboard = new BlackboardProcessor<string>(new Blackboard<string>(), new EventStation<string>());
             m_Diagnostics = new List<string>(16);
 
+            IndexVariables();
+            UpgradeNodes();
             BeginInitNodes();
             BeginInitConnections();
             EndInitConnections();
@@ -133,6 +144,7 @@ namespace Atom.GraphProcessor
         public virtual GraphValidationResult ValidateModel()
         {
             var result = GraphValidationUtil.Validate(m_Model);
+            ValidateLiveGraph(result);
             if (m_Model.variables?.Count > 0 && !GraphCapabilities.AllowsVariables(this))
                 result.Add("[UnsupportedVariables] 当前图不支持黑板变量。");
             if (!GraphCapabilities.AllowsVariables(this, true) && m_Model.nodes?.Exists(n => n is GraphVariableNode link && link.write) == true)
@@ -140,8 +152,54 @@ namespace Atom.GraphProcessor
             return result;
         }
 
+        private void ValidateLiveGraph(GraphValidationResult result)
+        {
+            if (Model.nodes == null || Model.connections == null || Model.nodes.Count != Nodes.Count || Model.connections.Count != Connections.Count)
+            {
+                result.Add("[GraphMismatch] 工作模型和处理器的节点或连线数量不一致。");
+                return;
+            }
+            var outgoing = new HashSet<BaseConnectionProcessor>();
+            var incoming = new HashSet<BaseConnectionProcessor>();
+            for (int i = 0; i < Model.nodes.Count; i++)
+            {
+                var model = Model.nodes[i];
+                if (model == null || !Nodes.TryGetValue(model.id, out var node) || node.Owner != this ||
+                    node.Index != i || !ReferenceEquals(node.Model, model))
+                {
+                    result.Add($"[NodeMismatch] 节点索引 {i} 与处理器不一致。");
+                    continue;
+                }
+                if (model is GraphVariableNode link && (string.IsNullOrEmpty(link.variableId) ||
+                    !variableUsers.TryGetValue(link.variableId, out var users) || !users.Contains(node) ||
+                    node.GetPort("Value")?.PortType != GraphVariable.TypeOf(link.kind) || node.GetPort("Value")?.Direction.IsInput() != link.write))
+                    result.Add($"[VariableMismatch] 节点 #{model.id} 的变量索引或端口不一致。");
+                int pinCount = 0;
+                foreach (var port in node.Ports.Values)
+                {
+                    if (port.IsVariablePin) pinCount++;
+                    bool input = port.Direction.IsInput();
+                    foreach (var edge in port.Connections)
+                        if (edge == null || (input ? edge.ToPort : edge.FromPort) != port || !(input ? incoming : outgoing).Add(edge))
+                            result.Add($"[PortMismatch] 节点 #{model.id} 的端口 {port.Name} 存在重复或失效的连线。");
+                }
+                if ((model.pins?.Count ?? 0) != pinCount || model.pins?.Exists(id => string.IsNullOrEmpty(id) || node.GetPort(id)?.IsVariablePin != true) == true)
+                    result.Add($"[PinMismatch] 节点 #{model.id} 的可变端口无法完整保存。");
+            }
+            for (int i = 0; i < Connections.Count; i++)
+            {
+                var edge = Connections[i];
+                var raw = Model.connections[i];
+                if (raw == null || edge.Owner != this || !ReferenceEquals(edge.Model, raw) || !incoming.Remove(edge) || !outgoing.Remove(edge) ||
+                    raw.fromNode != edge.FromNode.ID || raw.toNode != edge.ToNode.ID || raw.fromPort != edge.FromPort.Name || raw.toPort != edge.ToPort.Name)
+                    result.Add($"[ConnectionMismatch] 连线索引 {i} 的模型或端点不一致。");
+            }
+            if (incoming.Count != 0 || outgoing.Count != 0) result.Add("[PortMismatch] 端口持有未登记的连线。");
+        }
+
         public GraphValidationResult RepairModel()
         {
+            GraphEditSession.RequireWrite(this);
             var result = GraphValidationUtil.Repair(m_Model);
             AppendDiagnostics(result.Messages);
             return result;

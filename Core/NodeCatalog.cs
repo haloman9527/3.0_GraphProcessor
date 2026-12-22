@@ -29,18 +29,20 @@ namespace Atom.GraphProcessor
             Type = type ?? throw new ArgumentNullException(nameof(type));
             if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException(nameof(path));
             var info = GraphProcessorUtil.GetNodeStaticInfo(type);
-            var header = sample as IBlueprintHeader;
+            var display = sample?.Definition?.Presentation;
+            var header = sample?.Header;
             Path = path;
             Id = type.Assembly.GetName().Name + "/" + type.FullName + "/" + path;
             int split = path.LastIndexOf('/');
-            Title = info?.Path == path ? info.Title : path.Substring(split + 1);
-            Category = split >= 0 ? path.Substring(0, split) : header?.Category ?? "其他";
-            Tooltip = info?.Tooltip ?? "";
+            Title = display?.Path == path ? display.Title : info?.Path == path ? info.Title : path.Substring(split + 1);
+            Category = display?.Path == path ? display.Category : split >= 0 ? path.Substring(0, split) : header?.Category ?? "其他";
+            Tooltip = display?.Tooltip ?? info?.Tooltip ?? "";
             Icon = header?.IconName ?? "graph";
             Ports = sample == null ? Array.Empty<PortProcessor>() : sample.Ports.Values.ToArray();
             var terms = new List<string> { Title, path, Category, type.Name, Tooltip };
             if (Attribute.GetCustomAttribute(type, typeof(NodeKeywordsAttribute)) is NodeKeywordsAttribute extra)
                 terms.AddRange(extra.Keywords);
+            if (display != null) terms.AddRange(display.Keywords);
             if (aliases != null) terms.AddRange(aliases);
             foreach (var port in Ports)
             {

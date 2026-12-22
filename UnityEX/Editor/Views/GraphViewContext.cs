@@ -6,14 +6,30 @@ namespace Atom.GraphProcessor.Editors
 {
     public sealed class GraphViewContext : IDisposable
     {
+        public PropertyEditorRegistry Editors { get; set; } = PropertyEditorRegistry.Default;
         public BaseGraphWindow graphWindow { get; }
         public GraphEditSession Session { get; }
         public ICommandService CommandService => Session;
         private readonly Dictionary<(BaseNodeProcessor,string), Action<object>> bindings = new Dictionary<(BaseNodeProcessor,string), Action<object>>();
-        private bool outsideHistory;
+        private bool disposed;
         private GraphEvaluationContext preview;
 
-        // 会话先开启新一轮，再由节点和检查器共用该轮计算缓存。
+        // 按节点分发，避免每个端口都监听会话的全局通知。
+        private readonly Dictionary<long, Action<GraphChangeSet>> listeners = new Dictionary<long, Action<GraphChangeSet>>();
+        internal void Watch(long id, Action<GraphChangeSet> callback)
+        {
+            listeners.TryGetValue(id, out var handlers);
+            listeners[id] = handlers + callback;
+        }
+        internal void Unwatch(long id, Action<GraphChangeSet> callback)
+        {
+            if (!listeners.TryGetValue(id, out var handlers)) return;
+            handlers -= callback;
+            if (handlers == null) listeners.Remove(id);
+            else listeners[id] = handlers;
+        }
+
+        // 节点和检查器共用本轮预览结果。
         internal void Preview(PortProcessor output, UnityEngine.UIElements.Label label)
         {
             preview ??= GraphEvaluationContext.CreatePreview();
@@ -29,40 +45,52 @@ namespace Atom.GraphProcessor.Editors
             Session = session;
             Session.HistoryChanged += UpdateDirty;
             Session.Changed += Refresh;
+            Session.NotificationFailed += OnNotificationFailed;
         }
 
-        private void UpdateDirty() => graphWindow.SetHasUnsavedChanges(outsideHistory || Session.IsDirty);
+        private void OnNotificationFailed(Exception error) => UnityEngine.Debug.LogException(error);
+        private void UpdateDirty() => graphWindow.SetHasUnsavedChanges(Session.IsDirty);
         internal void Dirty()
         {
-            if (Session.IsApplying) return;
-            outsideHistory = true;
-            UpdateDirty();
-        }
-        internal void Saved()
-        {
-            outsideHistory = false;
-            Session.MarkSaved();
+            if (!disposed) Session.MarkExternalChange();
         }
         private void Refresh(GraphChangeSet change)
         {
-            preview?.BeginRound();
+            preview?.InvalidatePreview(Session.Graph, change);
+            if (change.FullRefresh)
+            {
+                foreach (var refresh in new List<Action<GraphChangeSet>>(listeners.Values)) Session.Dispatch(refresh, change);
+            }
+            else
+            {
+                foreach (var id in change.AffectedNodes)
+                    if (listeners.TryGetValue(id, out var refresh)) Session.Dispatch(refresh, change);
+            }
+            if (bindings.Count == 0) return;
             foreach (var pair in new List<KeyValuePair<(BaseNodeProcessor,string), Action<object>>>(bindings))
             {
                 var (node, name) = pair.Key;
-                if (Session.Graph.Nodes.TryGetValue(node.ID, out var active) && node == active)
-                    pair.Value(((IGraphProfile)Session.Graph).Registry.Find(node.ModelType).Find(name).Read(node.Model));
+                if (change.HasDirectChange(node.ID) && Session.Graph.Nodes.TryGetValue(node.ID, out var active) && node == active)
+                {
+                    try { pair.Value(((IGraphProfile)Session.Graph).Registry.Find(node.ModelType).Find(name).Read(node.Model)); }
+                    catch (Exception error) { Session.ReportNotificationFailure(error); }
+                }
             }
         }
         internal void ClearBindings() => bindings.Clear();
         public void Dispose()
         {
+            disposed = true;
+            Session.NotificationFailed -= OnNotificationFailed;
             ClearBindings();
+            listeners.Clear();
             Session.HistoryChanged -= UpdateDirty;
             Session.Changed -= Refresh;
         }
 
         public void SetParameter(BaseNodeProcessor node, string name, object value, Action<object> refresh = null)
         {
+            if (disposed) throw new ObjectDisposedException(nameof(GraphViewContext));
             var graph = Session.Graph;
             if (!graph.Nodes.TryGetValue(node.ID, out var active) || active != node || !(graph is IGraphProfile profile))
                 throw new ArgumentException("节点不属于当前可编辑图。");
@@ -75,12 +103,14 @@ namespace Atom.GraphProcessor.Editors
 
         internal void Disconnect(BaseConnectionProcessor edge)
         {
+            if (disposed) throw new ObjectDisposedException(nameof(GraphViewContext));
             if (edge != null && edge.Owner == Session.Graph)
                 Do(new RemoveElementsCommand(Session.Graph, new IGraphElementProcessor[] { edge }));
         }
 
         public GraphEditResult Apply(IReadOnlyList<GraphEdit> edits)
         {
+            if (disposed) throw new ObjectDisposedException(nameof(GraphViewContext));
             if (!(Session.Graph is IGraphProfile)) throw new InvalidOperationException("当前图未声明节点注册表。");
             return Session.Execute(edits, graph => ((IGraphProfile)graph).Validate(false));
         }
@@ -93,6 +123,7 @@ namespace Atom.GraphProcessor.Editors
         }
         public CommandResult Do(ICommand command)
         {
+            if (disposed) throw new ObjectDisposedException(nameof(GraphViewContext));
             var result = Session.Execute(command);
             if (result.IsFailure && result.Issues.Count != 0 && graphWindow)
                 graphWindow.ShowNotification(new UnityEngine.GUIContent(result.Issues[0].Message));

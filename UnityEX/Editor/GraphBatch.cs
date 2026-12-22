@@ -290,9 +290,9 @@ namespace Atom.GraphProcessor.Editors
                                 if (!(p.Value is JArray ids) || ids.Any(id => id.Type != JTokenType.String)) throw new FormatException("ids 必须为字符串数组。");
                                 continue;
                             }
-                            if (typeof(GraphEdit).GetField(p.Name) == null || (p.Name == "value"
-                                ? p.Value.Type != JTokenType.Float && p.Value.Type != JTokenType.Integer && p.Value.Type != JTokenType.Boolean && p.Value.Type != JTokenType.String
-                                : p.Name == "x" || p.Name == "y" ? p.Value.Type != JTokenType.Integer : p.Value.Type != JTokenType.String))
+                            if ((p.Name == "value"
+                                ? p.Value.Type != JTokenType.Null && p.Value.Type != JTokenType.Float && p.Value.Type != JTokenType.Integer && p.Value.Type != JTokenType.Boolean && p.Value.Type != JTokenType.String
+                                : typeof(GraphEdit).GetField(p.Name) == null || (p.Name == "x" || p.Name == "y" ? p.Value.Type != JTokenType.Integer : p.Value.Type != JTokenType.String)))
                                 throw new FormatException($"操作字段无效 {p.Name}");
                         }
                     }

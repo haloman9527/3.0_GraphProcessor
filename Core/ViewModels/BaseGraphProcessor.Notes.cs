@@ -81,6 +81,7 @@ namespace Atom.GraphProcessor
 
         public void AddNote(StickyNoteProcessor note)
         {
+            GraphEditSession.RequireWrite(this);
             if (note == null || m_Notes.ContainsKey(note.ID))
                 return;
 
@@ -93,6 +94,7 @@ namespace Atom.GraphProcessor
 
         public void RemoveNote(long id)
         {
+            GraphEditSession.RequireWrite(this);
             if (!m_Notes.TryGetValue(id, out var note))
                 return;
             m_Notes.Remove(note.ID);

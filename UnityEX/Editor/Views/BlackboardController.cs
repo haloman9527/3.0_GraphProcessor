@@ -12,7 +12,7 @@ namespace Atom.GraphProcessor.Editors
         private readonly BaseGraphProcessor graph;
         private readonly Dictionary<string, int> references = new();
         private readonly List<GraphVariable> definitions = new();
-        private readonly List<(int top, GraphVariable variable, Func<VisualElement> create)> rows = new();
+        private readonly List<(int top, int height, GraphVariable variable, Func<VisualElement> create)> rows = new();
         private readonly Dictionary<int, VisualElement> mounted = new();
         private readonly List<int> expired = new();
         private readonly VisualElement body = new() { style = { flexShrink = 0 } };
@@ -43,7 +43,34 @@ namespace Atom.GraphProcessor.Editors
 
         private void Added(AddNodeEventArgs change) { if (change.Node.Model is GraphVariableNode) dirty = true; }
         private void Removed(RemoveNodeEventArgs change) { if (change.Node.Model is GraphVariableNode) dirty = true; }
-        private void Resize(GeometryChangedEvent evt) => Render(View.scrollOffset.y);
+        private static int RowHeight(VariableKind kind, float width)
+        {
+            if (!NeedsValueRow(kind)) return Height;
+            int axes = kind == VariableKind.Vector4 ? 4 : kind == VariableKind.Vector3 ? 3 : 2;
+            // 行左右内边距共 22，通用向量控件按每个分量 56 的宽度决定是否换行。
+            return width > 0 && width - 22 < axes * 56 ? 88 : 62;
+        }
+
+        private void Resize(GeometryChangedEvent evt)
+        {
+            if (evt.newRect.width != evt.oldRect.width)
+            {
+                height = 0;
+                for (int i = 0; i < rows.Count; i++)
+                {
+                    var item = rows[i];
+                    if (item.variable != null) item.height = RowHeight(item.variable.kind, evt.newRect.width);
+                    item.top = height;
+                    rows[i] = item;
+                    height += item.height;
+                    if (!mounted.TryGetValue(i, out var element)) continue;
+                    element.style.top = item.top;
+                    element.style.height = item.height;
+                }
+                body.style.height = height;
+            }
+            Render(View.scrollOffset.y);
+        }
 
         // 定义的增删和替换需要重新排列，拖动修改在原实例上进行，只刷新值框。
         internal bool NeedsRefresh()
@@ -51,20 +78,17 @@ namespace Atom.GraphProcessor.Editors
             var model = graph.Model.variables;
             if (dirty || definitions.Count != model.Count) return true;
             for (int i = 0; i < definitions.Count; i++)
-                if (definitions[i] != model[i]) return true;
+                if (definitions[i] != model[i] || model[i]?.id is string id &&
+                    graph.VariableReferenceCount(id) != (references.TryGetValue(id, out int count) ? count : 0)) return true;
             return false;
         }
 
         internal IReadOnlyDictionary<string, int> BeginRefresh()
         {
-            if (dirty)
-            {
-                references.Clear();
-                foreach (var model in graph.Model.nodes)
-                    if (model is GraphVariableNode link && link.variableId != null)
-                        references[link.variableId] = references.TryGetValue(link.variableId, out int n) ? n + 1 : 1;
-                dirty = false;
-            }
+            references.Clear();
+            foreach (var variable in graph.Model.variables)
+                if (variable?.id is string id) references[id] = graph.VariableReferenceCount(id);
+            dirty = false;
             definitions.Clear();
             definitions.AddRange(graph.Model.variables);
             rows.Clear();
@@ -72,8 +96,11 @@ namespace Atom.GraphProcessor.Editors
             return references;
         }
 
+        internal static bool NeedsValueRow(VariableKind kind) => kind is VariableKind.Vector2 or VariableKind.Vector3 or VariableKind.Vector4;
+
         internal void AddVariable(GraphVariable item, Func<GraphVariable, int, VisualElement> create)
-            => Add(() => create(item, references.TryGetValue(item.id, out int n) ? n : 0), Height, item);
+            => Add(() => create(item, references.TryGetValue(item.id, out int n) ? n : 0),
+                RowHeight(item.kind, View.contentViewport.layout.width), item);
 
         internal void SyncMounted(Action<VisualElement, GraphVariable> update)
         {
@@ -86,7 +113,7 @@ namespace Atom.GraphProcessor.Editors
 
         internal void Add(Func<VisualElement> create, int rowHeight = Height, GraphVariable variable = null)
         {
-            rows.Add((height, variable, create));
+            rows.Add((height, rowHeight, variable, create));
             height += rowHeight;
         }
 
@@ -106,7 +133,7 @@ namespace Atom.GraphProcessor.Editors
             var offset = View.scrollOffset;
             float page = View.contentViewport.layout.height;
             if (top < offset.y) offset.y = top;
-            else if (top + Height > offset.y + page) offset.y = top + Height - page;
+            else if (top + rows[index].height > offset.y + page) offset.y = top + rows[index].height - page;
             View.scrollOffset = offset;
         }
 
@@ -146,6 +173,7 @@ namespace Atom.GraphProcessor.Editors
                 element.style.position = Position.Absolute;
                 element.style.left = element.style.right = 0;
                 element.style.top = item.top;
+                element.style.height = item.height;
                 mounted.Add(i, element);
                 body.Add(element);
             }

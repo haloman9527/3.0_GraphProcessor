@@ -4,7 +4,7 @@ using System.Collections.Generic;
 namespace Atom.GraphProcessor
 {
     // 每条命令只记录受影响的对象。重做复用原处理器，使既有命令和视图引用继续有效。
-    public sealed partial class GraphEditCommand : IGraphCommand
+    public sealed partial class GraphEditCommand : GraphCommand
     {
         private readonly BaseGraphProcessor graph;
         private readonly GraphNodeRegistry registry;
@@ -13,14 +13,15 @@ namespace Atom.GraphProcessor
         private readonly Func<BaseGraphProcessor,GraphReport> validate;
         private readonly bool keepHistory;
         private bool applied;
-        public BaseGraphProcessor Target => graph;
+        public override BaseGraphProcessor Target => graph;
         internal bool HasChanges => inverse.Count > 0;
-        public string Description => edits.Length == 1 && edits[0] != null ? edits[0].op switch
+        public override string Description => edits.Length == 1 && edits[0] != null ? edits[0].op switch
         {
             "set" => $"修改 #{edits[0].id} · {edits[0].parameter ?? "value"}",
             "setMany" => $"批量修改 {edits[0].parameter}",
             "layout" => "自动布局", "replace" => "替换节点", "insert" => "插入节点",
             "move" => "移动节点", "add" => "添加节点", "remove" => "删除节点",
+            "addPin" => "添加端口", "removePin" => "移除端口",
             "connect" => "连接端口", "disconnect" => "断开连接", _ => "编辑图"
         } : $"编辑图 · {edits.Length} 项";
         public GraphEditResult Result { get; private set; }
@@ -44,7 +45,7 @@ namespace Atom.GraphProcessor
 
         private static CommandResult Failure(string message) => CommandResult.Failure(new CommandIssue(CommandIssueSeverity.Error, message));
 
-        public CommandResult Execute()
+        internal override CommandResult ExecuteCore()
         {
             if (applied) return Failure("命令已执行。");
             Result = new GraphEditResult { Report = new GraphReport() };
@@ -69,7 +70,14 @@ namespace Atom.GraphProcessor
                 }
                 index = -1;
                 if (!keepHistory || validate != null) Result.Report = GraphWorkflow.Inspect(graph, false);
-                if (Result.Report.IsValid && validate != null) Result.Report = validate(graph);
+                if (Result.Report.IsValid && validate != null)
+                {
+                    // 校验器只能读取工作图，不能利用外层命令的写入权限。
+                    var pending = graph.ActiveChanges;
+                    graph.ActiveChanges = null;
+                    try { Result.Report = validate(graph) ?? throw new InvalidOperationException("校验器未返回报告。"); }
+                    finally { graph.ActiveChanges = pending; }
+                }
                 if (!Result.Report.IsValid) return Reject();
                 applied = true;
                 Result.Graph = graph;
@@ -89,7 +97,7 @@ namespace Atom.GraphProcessor
             return Failure(Result.Report.issues[0].message);
         }
 
-        public CommandResult Undo()
+        internal override CommandResult UndoCore()
         {
             if (!applied || !keepHistory) return Failure("命令不可撤销。");
             return Rollback() ? CommandResult.Success() : Failure("撤销失败，请检查图状态。");
@@ -103,6 +111,8 @@ namespace Atom.GraphProcessor
                 try { inverse[i](); }
                 catch (Exception ex) { Result.Report.Error("RollbackFailed", ex.GetBaseException().Message); ok = false; }
             }
+            if (!ok)
+                GraphEditSession.Find(graph.Model)?.Fault("回滚失败：" + Result.Report.issues[Result.Report.issues.Count - 1].message);
             inverse.Clear();
             applied = false;
             return ok;
@@ -157,13 +167,14 @@ namespace Atom.GraphProcessor
         private void Edit(GraphEdit edit, GraphReport report)
         {
             if (edit == null) throw new ArgumentException("操作不能为空。");
-            if (keepHistory && !edit.Matches(graph)) throw new ArgumentException("编辑目标已失效或属于其他图。");
+            if (!edit.Matches(graph)) throw new ArgumentException("编辑目标已失效或属于其他图。");
+            if (edit.op == "addPin" || edit.op == "removePin") { EditPin(edit); return; }
             if (Advanced(edit, report)) return;
             if ((edit.x.HasValue || edit.y.HasValue) && (edit.op != "add" && edit.op != "move" || !edit.x.HasValue || !edit.y.HasValue))
                 throw new ArgumentException("只有 add、move 可以成对指定 x 和 y。");
             if (edit.op == "connect" || edit.op == "disconnect")
             {
-                if (edit.id != null || edit.type != null || edit.parameter != null || edit.value != null)
+                if (edit.id != null || edit.type != null || edit.parameter != null || edit.HasValue)
                     throw new ArgumentException("连线操作只接受两端的 ID 和端口。");
                 PortProcessor Port(string key, string name)
                 {
@@ -230,27 +241,32 @@ namespace Atom.GraphProcessor
                 var model = entry.Create();
                 model.id = id;
                 if (edit.x.HasValue) model.position = new InternalVector2Int(edit.x.Value, edit.y.Value);
-                if (edit.value != null) Set(entry, model);
+                if (edit.HasValue) Set(entry, model);
                 else if (edit.parameter != null) throw new ArgumentException("缺少参数值。");
                 if (report.IsValid)
                 {
-                    edit.preparedNode = (BaseNodeProcessor)ViewModelFactory.ProduceViewModel(model);
+                    edit.preparedNode = graph.CreateProcessor(model);
                     Add(edit.preparedNode);
                 }
                 return;
             }
             if (edit.type != null) throw new ArgumentException("只有 add 支持 type。");
             if (node == null) { report.Error("MissingNode", "节点不存在。", edit.id); return; }
-            if (edit.op == "remove" && edit.parameter == null && edit.value == null) Remove(node);
-            else if (edit.op == "move" && edit.x.HasValue && edit.parameter == null && edit.value == null)
+            if (edit.op == "remove" && edit.parameter == null && !edit.HasValue) Remove(node);
+            else if (edit.op == "move" && edit.x.HasValue && edit.parameter == null && !edit.HasValue)
             {
                 var before = node.Position;
                 var after = new InternalVector2Int(edit.x.Value, edit.y.Value);
                 if (before == after) return;
-                Record(() => node.Position = before);
-                node.Position = after;
+                void Move(InternalVector2Int position)
+                {
+                    node.Position = position;
+                    graph.ActiveChanges?.Moved.Add(node.ID);
+                }
+                Record(() => Move(before));
+                Move(after);
             }
-            else if (edit.op == "set" && edit.value != null) Set(registry?.Find(node.ModelType), node.Model);
+            else if (edit.op == "set" && edit.HasValue) Set(registry?.Find(node.ModelType), node.Model);
             else throw new ArgumentException("未知操作或参数错误，支持 add、remove、move、set、connect、disconnect、setMany、insert、replace、layout。");
 
             void Set(GraphNodeRegistry.Definition entry, BaseNode model)
@@ -259,12 +275,21 @@ namespace Atom.GraphProcessor
                 if (parameter == null) report.Error("UnknownParameter", "参数不可写。", edit.id);
                 else
                 {
-                    var after = parameter.Normalize(edit.value);
+                    var after = parameter.Normalize(GraphRuntimeUtil.CloneValue(edit.value));
                     if (node == null) { parameter.Set(model, after); return; }
                     var before = parameter.Read(model);
-                    if (Equals(before, after)) return;
-                    Record(() => node.SetParameter(parameter, before));
-                    node.SetParameter(parameter, after);
+                    if (GraphRuntimeUtil.SameValue(before, after)) return;
+                    var previous = GraphRuntimeUtil.CloneValue(before);
+                    void Write(object value)
+                    {
+                        var title = node.Title;
+                        node.SetParameter(parameter, value);
+                        if (graph.ActiveChanges == null) return;
+                        graph.ActiveChanges.Fields.Add((node.ID, parameter.Name));
+                        graph.ActiveChanges.Titles |= title != node.Title;
+                    }
+                    Record(() => Write(GraphRuntimeUtil.CloneValue(previous)));
+                    Write(after);
                 }
             }
         }

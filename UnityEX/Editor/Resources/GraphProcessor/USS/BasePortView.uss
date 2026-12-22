@@ -63,4 +63,5 @@
 .port .gp-result { width: 65px; margin: 0 12px 0 4px; padding: 0 5px; overflow: hidden; text-overflow: ellipsis; -unity-text-align: middle-right; }
 
 .port.port-Vector2 { --port-color: #e6ad66; }
+.port.port-Vector4 { --port-color: #f1de88; }
 .port.port-Color { --port-color: #d5a6f6; }

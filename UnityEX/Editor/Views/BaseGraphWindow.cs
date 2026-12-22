@@ -18,8 +18,6 @@
 
 #if UNITY_EDITOR
 using System;
-using System.Collections.Generic;
-using System.Reflection;
 using Atom.UnityEditors;
 using UnityEngine;
 using UnityEngine.UIElements;
@@ -32,7 +30,7 @@ using UnityObject = UnityEngine.Object;
 namespace Atom.GraphProcessor.Editors
 {
     [EditorWindowTitle(title = "Graph Processor")]
-    public abstract partial class BaseGraphWindow : BaseEditorWindow
+    public abstract class BaseGraphWindow : BaseEditorWindow
     {
         #region Fields
 
@@ -40,34 +38,36 @@ namespace Atom.GraphProcessor.Editors
         private Toolbar toolbarCenter;
         private Toolbar toolbarRight;
         private VisualElement graphViewContainer;
-        private VisualElement inspectorView;
-        private VisualElement inspectorBody;
-        private VisualElement itemLibraryBody;
-        private Label inspectorHint;
-        private VisualElement blackboardFoldout;
+
         [SerializeField] private BaseGraphWindow parentWindow;
-        private VisualElement breadcrumbContainer;
-        private Label breadcrumbPath;
-        private Button diagnosticBadge;
-        private ToolbarButton breadcrumbBackButton;
 
         [SerializeField] private UnityObject unityGraphOwner;
         [SerializeField] private UnityObject unityGraphAsset;
-        private SerializedObject unityGraphAssetSO;
         private IGraphAsset graphAsset;
+        private IGraphAsset openingAsset;
         private BaseGraphProcessor graphProcessor;
         private BaseGraphView graphView;
         private GraphViewContext context;
-        private ToolbarButton togSnap;
-        private ToolbarButton togInspector;
-        private ToolbarButton togItemLibrary;
+
+        private GraphShortcutController shortcuts;
+        private GraphDocumentController document;
+        internal GraphDocumentController Document => document ??= new GraphDocumentController(this);
+        internal GraphToolbarController Toolbar { get; private set; }
+        internal GraphPanelController Panels { get; private set; }
+        internal GraphInspectorController Inspector { get; private set; }
+        internal GraphVariableController Variables { get; private set; }
+        internal GraphLibraryController Library { get; private set; }
+        internal GraphPreviewController Preview { get; private set; }
+        internal GraphSelectionController SelectionTools { get; private set; }
+        internal GraphViewContext Context => context;
+        internal BaseGraphWindow ParentWindow => parentWindow;
+        internal UnityObject UnityGraphOwner => unityGraphOwner;
 
         #endregion
 
         #region Properties
 
-        private VisualElement GraphViewContainer => graphViewContainer;
-        private VisualElement InspectorView => inspectorView;
+        internal VisualElement GraphViewContainer => graphViewContainer;
 
         public Toolbar ToolbarLeft => toolbarLeft;
 
@@ -81,8 +81,10 @@ namespace Atom.GraphProcessor.Editors
 
         public UnityObject UnityGraphAsset => unityGraphAsset;
 
-        public SerializedObject UnityGraphAssetSO => unityGraphAssetSO;
+        [Obsolete("图编辑器已改用工作副本，请通过 GraphView.Context.Session 编辑。")]
+        public SerializedObject UnityGraphAssetSO => null;
 
+        public GraphEditDocument EditDocument { get; private set; }
         public BaseGraphProcessor GraphProcessor => graphProcessor;
 
         public BaseGraphView GraphView => graphView;
@@ -97,6 +99,13 @@ namespace Atom.GraphProcessor.Editors
             Reload();
 
             EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
+        }
+
+        protected virtual void OnDisable()
+        {
+            EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
+            shortcuts?.Dispose();
+            Inspector?.Dispose();
         }
 
         protected virtual void OnDestroy()
@@ -123,7 +132,8 @@ namespace Atom.GraphProcessor.Editors
             rootVisualElement.Clear();
             GraphProcessorEditorStyles.DefaultStyles.GraphWindowTree.CloneTree(rootVisualElement);
             rootVisualElement.name = "rootVisualContainer";
-            rootVisualElement.RegisterCallback<KeyDownEvent>(DispatchShortcut, TrickleDown.TrickleDown);
+            shortcuts?.Dispose();
+            shortcuts = new GraphShortcutController(this, OnKeyDownCallback);
             rootVisualElement.styleSheets.Add(GraphProcessorEditorStyles.DefaultStyles.BasicStyle);
 
             toolbarLeft = rootVisualElement.Q<Toolbar>("ToolbarLeft", "unity-toolbar");
@@ -139,37 +149,67 @@ namespace Atom.GraphProcessor.Editors
 
         protected void Load(BaseGraphProcessor graph, IGraphOwner graphOwner, IGraphAsset graphAsset)
         {
-            LoadCore(graph, graphOwner, graphAsset, false);
+            if (graphAsset != null)
+            {
+                LoadAsset(graphAsset, graphOwner);
+                return;
+            }
+            if (graph == null || FocusExisting(null, graph.Model) != null) return;
+            if (Document.CanLeaveGraph()) LoadCore(graph, graphOwner, null);
         }
 
-        private void LoadCore(BaseGraphProcessor graph, IGraphOwner graphOwner, IGraphAsset graphAsset, bool confirmed)
+        // 资产入口共用同一条读取路径，场景组件只提供来源信息，编辑时不借用其运行实例。
+        private void LoadAsset(IGraphAsset asset, IGraphOwner owner, bool reload = false)
         {
-            if (graph == null || (!confirmed && !CanLeaveGraph()))
-                return;
-            if (!ReferenceEquals(this.graphAsset, graphAsset))
-                parentWindow = null;
-            Clear();
+            if (asset == null || openingAsset != null) return;
+            var existing = FocusExisting(asset, null, reload ? this : null);
+            if (existing != null) return;
+            // 自定义资产读取、切图确认和视图初始化都可能触发再次打开。
+            openingAsset = asset;
+            try
+            {
+                var copy = Document.ReadAsset(asset);
+                if (copy != null) LoadCore(copy, owner, asset);
+            }
+            finally { openingAsset = null; }
+        }
 
-            BeforeLoad(graph, graphOwner, graphAsset);
-
+        private void LoadCore(BaseGraphProcessor graph, IGraphOwner graphOwner, IGraphAsset graphAsset)
+        {
+            // 先取得新图的独占文档，绑定失败时旧图和历史保持原样。
             var historyLimit = Mathf.Max(50, GraphProcessorEditorSettings.CommandHistoryLimit.Value);
-            this.context = new GraphViewContext(this, new GraphEditSession(graph, historyLimit));
+            var next = new GraphEditDocument(graph, historyLimit);
+            Mount(next, graphOwner, graphAsset);
+        }
+
+        private void Mount(GraphEditDocument next, IGraphOwner graphOwner, IGraphAsset graphAsset)
+        {
+            var graph = next.Graph;
+            try
+            {
+                if (!ReferenceEquals(this.graphAsset, graphAsset)) parentWindow = null;
+                Clear();
+                BeforeLoad(graph, graphOwner, graphAsset);
+            }
+            catch { next.Dispose(); throw; }
+            EditDocument = next;
+            if (graph.Upgrades.Count != 0 && !next.IsDirty) next.Session.MarkExternalChange();
+            this.context = new GraphViewContext(this, EditDocument.Session);
             this.graphProcessor = graph;
             this.unityGraphOwner = graphOwner as UnityObject;
             this.graphAsset = graphAsset;
             this.unityGraphAsset = graphAsset as UnityObject;
-            sourceVersion = AssetVersion();
+            Document.CaptureVersion();
+
             saveChangesMessage = "图有未保存的修改。关闭前是否保存？";
 
-            if (unityGraphAsset)
-            {
-                if (this.unityGraphAssetSO?.targetObject != unityGraphAsset)
-                    this.unityGraphAssetSO = new SerializedObject(unityGraphAsset);
-            }
-            else
-            {
-                this.unityGraphAssetSO = null;
-            }
+            Toolbar = new GraphToolbarController(this);
+            Panels = new GraphPanelController(this);
+            Inspector = new GraphInspectorController(this);
+            Variables = new GraphVariableController(this);
+            Library = new GraphLibraryController(this);
+            Preview = new GraphPreviewController(this);
+            SelectionTools = new GraphSelectionController(this);
 
             this.graphView = NewGraphView();
             this.graphView.SetUp(GraphProcessor, this.context);
@@ -184,29 +224,91 @@ namespace Atom.GraphProcessor.Editors
             OnGridSnapActiveChanged(GraphProcessorEditorSettings.GridSnapActive.Value);
 
             AfterLoad();
-            BuildStatusBar();
-            BuildCanvasTools();
+            Toolbar.BuildStatusBar();
+            Panels.BuildCanvasTools();
+            SetHasUnsavedChanges(EditDocument.IsDirty);
         }
+
+        protected virtual void BuildToolBar() => Toolbar.BuildToolBar();
+        protected virtual void AddNodeProperties(BaseNodeView node, VisualElement container) => Inspector.AddNodeProperties(node, container);
+        internal void DrawNodeProperties(BaseNodeView node, VisualElement container) => AddNodeProperties(node, container);
+        protected virtual void Save() => Document.SaveDocument();
+        public void SaveAs() => Document.SaveDocument(true);
+        public bool TrySaveAs(string path, out string error) => Document.TrySave(path ?? string.Empty, out error);
+        public bool TrySave(out string error) => Document.TrySave(null, out error);
+
+        // 业务图可以显式指定首次保存的资产类型，已有资产另存为时沿用原类型。
+        protected virtual Type NewGraphAssetType => null;
+        internal Type AssetType => GraphAsset?.GetType() ?? NewGraphAssetType ?? GraphDocumentController.FindAssetType(GraphProcessor.ModelType);
+
+        internal void AssociateAsset(IGraphAsset asset)
+        {
+            graphAsset = asset;
+            unityGraphAsset = (UnityObject)asset;
+            parentWindow = null;
+            Toolbar.RefreshBreadcrumbs();
+        }
+        protected virtual void OnKeyDownCallback(KeyDownEvent evt) => GraphShortcutController.HandleSelection(GraphView, evt);
 
         protected virtual void AfterLoad()
         {
-            RefreshBreadcrumbs();
-            BuildInspectorPanel();
-            BuildItemLibraryPanel();
+            Toolbar.RefreshBreadcrumbs();
+            Panels.BuildInspectorPanel();
+            Library.BuildItemLibraryPanel();
             RefreshInspectorPanel();
-            RefreshItemLibraryPanel();
+            Library.RefreshItemLibraryPanel();
         }
 
         protected void OnMiniMapActiveChanged(bool newValue)
         {
             graphView.MiniMapActive = newValue;
-            mapToggle?.EnableInClassList("gp-active", newValue);
+            Toolbar.SetMapActive(newValue);
+        }
+        protected void OnGridSnapActiveChanged(bool newValue) => Toolbar.SetSnapActive(newValue);
+
+        internal void NavigateHistory(bool redo)
+        {
+            var result = redo ? context.Session.Redo() : context.Session.Undo();
+            if (result.IsFailure && result.Issues.Count > 0)
+                ShowNotification(new GUIContent(result.Issues[0].Message));
+            if (!Inspector.IsBound) RefreshInspectorPanel();
+            Toolbar.RefreshStatus();
         }
 
-        protected void OnGridSnapActiveChanged(bool newValue)
+        // 只平移和高亮，目标不存在时保持当前视图。
+        public bool PingNode(long id) => SelectionTools?.PingNode(id) == true;
+
+        // 自定义面板和业务窗口复用同一套节点导航交互。
+        public Button CreateNodeLink(long id, string missingMessage = null)
         {
-            if (togSnap != null)
-                togSnap.EnableInClassList("gp-active", newValue);
+            var button = new Button { tooltip = $"节点 #{id} · 单击定位，双击选中" };
+            SelectionTools.BindNodeLink(button, () => id, missingMessage);
+            return button;
+        }
+        internal void RequestInspectorRefresh(BaseGraphView source) => Inspector?.RequestInspectorRefresh(source);
+        internal void RefreshInspectorPanel() => Inspector?.RefreshPanel();
+        internal void AddEditActions(ContextualMenuPopulateEvent evt) => Preview?.AddEditActions(evt);
+        internal void PreviewEdit(string title, GraphEdit edit) => Preview?.PreviewEdit(title, edit);
+        internal void OpenLibrarySearch(Vector2 panelPosition, PortProcessor source = null) => Library?.OpenLibrarySearch(panelPosition, source);
+        internal void BlueprintReady(BaseGraphView view) => Panels?.BlueprintReady(view);
+        internal VisualElement AddOverlay(string id, string title, Action close) => CreateOverlay(id, title, close);
+
+        protected VisualElement CreateOverlay(string id, string title, Action close)
+        {
+            return CreatePanel(id, title, close, GraphViewContainer, "gp-panel");
+        }
+
+        private static VisualElement CreatePanel(string id, string title, Action close, VisualElement parent, string styleClass)
+        {
+            var panel = new VisualElement { name = id };
+            panel.AddToClassList(styleClass);
+            var header = new VisualElement();
+            header.AddToClassList("gp-head");
+            header.Add(new Label(title));
+            header.Add(new Button(close) { text = "×", tooltip = "收起" });
+            panel.Add(header);
+            parent.Add(panel);
+            return panel;
         }
 
         #endregion
@@ -215,10 +317,27 @@ namespace Atom.GraphProcessor.Editors
 
         public virtual void Clear()
         {
-            CancelInspectorRefresh();
 
+            GraphProcessorEditorSettings.MiniMapActive.OnValueChanged -= OnMiniMapActiveChanged;
+            GraphProcessorEditorSettings.GridSnapActive.OnValueChanged -= OnGridSnapActiveChanged;
+            Preview?.Dispose();
+            Inspector?.Dispose();
+            Library?.Dispose();
+            Variables?.Dispose();
+            Panels?.Dispose();
+            Toolbar?.Dispose();
             context?.Dispose();
-            ClearPanels();
+            EditDocument?.Dispose();
+            EditDocument = null;
+            Preview = null;
+            Inspector = null;
+            Library = null;
+            Variables = null;
+            Panels = null;
+            Toolbar = null;
+            SelectionTools?.ClearPing();
+            SelectionTools = null;
+
             ToolbarLeft.Clear();
             ToolbarCenter.Clear();
             ToolbarRight.Clear();
@@ -233,19 +352,6 @@ namespace Atom.GraphProcessor.Editors
 
             this.rootVisualElement.Unbind();
 
-            GraphProcessorEditorSettings.MiniMapActive.OnValueChanged -= OnMiniMapActiveChanged;
-            GraphProcessorEditorSettings.GridSnapActive.OnValueChanged -= OnGridSnapActiveChanged;
-            GraphProcessorEditorSettings.InspectorActive.OnValueChanged -= OnInspectorActiveChanged;
-            GraphProcessorEditorSettings.ItemLibraryActive.OnValueChanged -= OnItemLibraryActiveChanged;
-            togSnap = null;
-            togInspector = null;
-            togItemLibrary = null;
-            breadcrumbBackButton = null;
-            blackboardFoldout = null;
-            breadcrumbContainer = null;
-            breadcrumbPath = null;
-            diagnosticBadge = null;
-
             this.SetHasUnsavedChanges(false);
         }
 
@@ -253,64 +359,38 @@ namespace Atom.GraphProcessor.Editors
         public virtual void Reload()
         {
 
-            if (unityGraphOwner is IGraphAssetOwner graphAssetOwner && graphAssetOwner.GraphAsset != null)
+            var owner = GraphOwner;
+            var saved = graphAsset ?? unityGraphAsset as IGraphAsset ?? AssetOf(owner);
+            if (saved != null)
+                LoadAsset(saved, ReferenceEquals(AssetOf(owner), saved) ? owner : null, true);
+            else if (GraphProcessor != null && graphView?.parent != GraphViewContainer)
             {
-                LoadFromGraphAssetOwner(graphAssetOwner);
-            }
-            else if (graphAsset is IGraphOwner graphOwner)
-            {
-                LoadFromGraphOwner(graphOwner);
-            }
-            else if (graphAsset != null)
-            {
-                LoadFromGraphAsset(graphAsset);
-            }
-            else if (GraphProcessor is BaseGraphProcessor graphVM)
-            {
-                LoadFromGraphVM(graphVM);
-            }
-            else if (this.unityGraphAsset != null)
-            {
-                if (unityGraphAsset is IGraphAsset asset)
-                    LoadFromGraphAsset(asset);
+                // 内存图没有可重读的资产。窗口重新启用时保留会话，重建已经解除订阅的面板。
+                var current = EditDocument;
+                EditDocument = null;
+                Mount(current, owner, null);
             }
         }
 
         // 从GraphOwner加载
         public void LoadFromGraphOwner(IGraphOwner graphOwner)
         {
-            Load(graphOwner.Graph, graphOwner, graphOwner as IGraphAsset);
+            var asset = AssetOf(graphOwner);
+            if (asset != null) LoadAsset(asset, graphOwner);
+            else Load(graphOwner.Graph, graphOwner, null);
         }
 
         // 从GraphAssetOwner加载
         public void LoadFromGraphAssetOwner(IGraphAssetOwner graphAssetOwner)
         {
-            Load(graphAssetOwner.Graph, graphAssetOwner, graphAssetOwner.GraphAsset);
+            LoadFromGraphOwner(graphAssetOwner);
         }
 
         // 从Graph资源加载
+
         public void LoadFromGraphAsset(IGraphAsset graphAsset)
         {
-            // 先保存当前工作副本，再读取目标资产，避免重新加载时拿到旧快照。
-            if (graphAsset == null || !CanLeaveGraph()) return;
-            var graphData = graphAsset.LoadCloneOrCreate(out var message);
-            if (graphData == null)
-            {
-                Debug.LogError(message);
-                return;
-            }
-
-            if (!string.IsNullOrEmpty(message))
-                Debug.LogWarning(message);
-
-            var graph = ViewModelFactory.ProduceViewModel(graphData) as BaseGraphProcessor;
-            if (graph == null)
-            {
-                Debug.LogError($"No graph processor is registered for graph type {graphData.GetType().Name}.");
-                return;
-            }
-
-            LoadCore(graph, null, graphAsset, true);
+            LoadAsset(graphAsset, null);
         }
 
         // 直接加载GraphVM对象
@@ -322,6 +402,7 @@ namespace Atom.GraphProcessor.Editors
         // 直接加载Graph对象
         public void LoadFromGraph(BaseGraph graph)
         {
+            if (FocusExisting(null, graph) != null) return;
             Load(ViewModelFactory.ProduceViewModel(graph) as BaseGraphProcessor, null, null);
         }
 
@@ -329,7 +410,7 @@ namespace Atom.GraphProcessor.Editors
         {
             if (hasUnsavedChanges == value) return;
             this.hasUnsavedChanges = value;
-            RefreshBreadcrumbs();
+            Toolbar?.RefreshBreadcrumbs();
         }
 
         public virtual void OpenSubgraph(IGraphAsset subgraphAsset)
@@ -338,14 +419,7 @@ namespace Atom.GraphProcessor.Editors
                 return;
 
             // 每张子图保留独立窗口、命令栈、选择和视口。循环引用只切回原窗口。
-            foreach (var open in Resources.FindObjectsOfTypeAll<BaseGraphWindow>())
-            {
-                if (ReferenceEquals(open.GraphAsset, subgraphAsset))
-                {
-                    open.Focus();
-                    return;
-                }
-            }
+            if (FocusExisting(subgraphAsset, null) != null) return;
             var type = GraphProcessorEditorUtil.GetViewType(subgraphAsset.GraphType);
             var child = CreateInstance(type) as BaseGraphWindow;
             if (!child) return;
@@ -357,7 +431,7 @@ namespace Atom.GraphProcessor.Editors
                 return;
             }
             child.parentWindow = this;
-            child.RefreshBreadcrumbs();
+            child.Toolbar.RefreshBreadcrumbs();
             child.Focus();
         }
 
@@ -370,77 +444,6 @@ namespace Atom.GraphProcessor.Editors
 
         #endregion
 
-        #region Callbacks
-
-        private Hash128 sourceVersion;
-        private Hash128 AssetVersion()
-        {
-            return unityGraphAsset && EditorUtility.IsPersistent(unityGraphAsset)
-                ? AssetDatabase.GetAssetDependencyHash(AssetDatabase.GetAssetPath(unityGraphAsset))
-                : default;
-        }
-
-        private bool CanLeaveGraph()
-        {
-            if (!hasUnsavedChanges || GraphProcessor == null) return true;
-            var action = EditorUtility.DisplayDialogComplex("切换图", "当前图有未保存的修改。", "保存并继续", "取消", "放弃修改");
-            if (action == 0)
-            {
-                if (GraphAsset == null) ShowNotification(new GUIContent("当前图没有关联资产，无法直接保存"));
-                else Save();
-            }
-            return action == 2 || !hasUnsavedChanges;
-        }
-
-        private string SaveBlockReason()
-        {
-            if (GraphProcessor == null || GraphAsset == null) return "当前图没有可写的资产。";
-            if (GraphProcessor.HasUnresolvedIssues) return "加载时发现无法还原的记录，已保护原资产。请修复原始记录后重新加载。";
-            if (unityGraphAsset && UnityEditor.SerializationUtility.HasManagedReferencesWithMissingTypes(unityGraphAsset))
-                return "资产中存在缺失类型，请先恢复脚本或类型映射。";
-            if (sourceVersion != AssetVersion()) return "磁盘资产或其依赖已更新，请先核对外部修改。";
-            if (unityGraphAsset && EditorUtility.IsPersistent(unityGraphAsset) && !AssetDatabase.IsOpenForEdit(unityGraphAsset))
-                return "资产只读，请检查版本控制和写入权限。";
-            if (GraphProcessor is IGraphProfile profile)
-                foreach (var node in GraphProcessor.Nodes.Values)
-                    if (!GraphCapabilities.Accepts(GraphProcessor, node.Model, profile.Registry)) return $"节点 {node.ID} 未在当前图注册，请检查资产类型。";
-            var validation = GraphProcessor.ValidateModel();
-            return validation.HasIssues ? validation.Messages[0] : null;
-        }
-
-        protected virtual void Save()
-        {
-            if (context?.Session.IsEditing == true) { ShowNotification(new GUIContent("请先结束当前编辑。")); return; }
-            var reason = SaveBlockReason();
-            if (reason != null)
-            {
-                EditorUtility.DisplayDialog("无法保存图", reason, "返回检查");
-                return;
-            }
-            var snapshot = GraphProcessorEditorUtil.Clone(GraphProcessor.Model);
-            if (snapshot.nodes.Count != GraphProcessor.Model.nodes.Count ||
-                snapshot.connections.Count != GraphProcessor.Model.connections.Count ||
-                snapshot.variables?.Count != GraphProcessor.Model.variables.Count ||
-                GraphValidationUtil.Validate(snapshot).HasIssues)
-            {
-                EditorUtility.DisplayDialog("无法保存图", "序列化副本未通过校验，保留原资产。", "返回检查");
-                return;
-            }
-            GraphAsset.SaveGraph(snapshot);
-            if (unityGraphAsset)
-            {
-                EditorUtility.SetDirty(unityGraphAsset);
-                AssetDatabase.SaveAssetIfDirty(unityGraphAsset);
-                if (EditorUtility.IsPersistent(unityGraphAsset) && EditorUtility.IsDirty(unityGraphAsset))
-                {
-                    ShowNotification(new GUIContent("资产写入未完成，保留修改状态"));
-                    return;
-                }
-            }
-            sourceVersion = AssetVersion();
-            context.Saved();
-        }
-
         private void OnPlayModeStateChanged(PlayModeStateChange obj)
         {
             switch (obj)
@@ -451,277 +454,10 @@ namespace Atom.GraphProcessor.Editors
             }
         }
 
-        #endregion
-
-        #region Overrides
-
         protected virtual BaseGraphView NewGraphView()
         {
             return new DefaultGraphView();
         }
-
-        protected virtual void OnKeyDownCallback(KeyDownEvent evt)
-        {
-            if (evt.commandKey || evt.ctrlKey)
-            {
-                switch (evt.keyCode)
-                {
-                    case KeyCode.Z:
-                        NavigateHistory(evt.shiftKey);
-                        evt.StopPropagation();
-                        break;
-                    case KeyCode.Y:
-                        NavigateHistory(true);
-                        evt.StopPropagation();
-                        break;
-                    case KeyCode.S:
-                    {
-                        Save();
-                        evt.StopImmediatePropagation();
-                        break;
-                    }
-                    case KeyCode.C:
-                    {
-                        GraphView?.CopySelectionToClipboard();
-                        evt.StopImmediatePropagation();
-                        break;
-                    }
-                    case KeyCode.X:
-                    {
-                        GraphView?.CutSelectionToClipboard();
-                        evt.StopImmediatePropagation();
-                        break;
-                    }
-                    case KeyCode.V:
-                    {
-                        GraphView?.PasteClipboard();
-                        evt.StopImmediatePropagation();
-                        break;
-                    }
-                    case KeyCode.D:
-                    {
-                        GraphView?.DuplicateSelection();
-                        evt.StopImmediatePropagation();
-                        break;
-                    }
-                    case KeyCode.Alpha1:
-                    {
-                        GraphView?.AlignSelectionLeft();
-                        evt.StopImmediatePropagation();
-                        break;
-                    }
-                    case KeyCode.Alpha2:
-                    {
-                        GraphView?.AlignSelectionRight();
-                        evt.StopImmediatePropagation();
-                        break;
-                    }
-                    case KeyCode.Alpha3:
-                    {
-                        GraphView?.AlignSelectionTop();
-                        evt.StopImmediatePropagation();
-                        break;
-                    }
-                    case KeyCode.Alpha4:
-                    {
-                        GraphView?.AlignSelectionBottom();
-                        evt.StopImmediatePropagation();
-                        break;
-                    }
-                    case KeyCode.Alpha5:
-                    {
-                        GraphView?.DistributeSelectionHorizontal();
-                        evt.StopImmediatePropagation();
-                        break;
-                    }
-                    case KeyCode.Alpha6:
-                    {
-                        GraphView?.DistributeSelectionVertical();
-                        evt.StopImmediatePropagation();
-                        break;
-                    }
-                }
-            }
-        }
-
-        private IVisualElementScheduledItem inspectorRefresh;
-
-        internal void RequestInspectorRefresh(BaseGraphView source)
-        {
-            // 框选、粘贴和切换节点会连续改变选择，等本轮操作结束后只构建一次属性面板。
-            if (source != GraphView || inspectorBody == null || inspectorRefresh != null) return;
-            if (!tracing && !GraphProcessorEditorSettings.InspectorActive.Value) return;
-            inspectorRefresh = rootVisualElement.schedule.Execute(() =>
-            {
-                inspectorRefresh = null;
-                if (source == GraphView) RefreshInspectorPanel();
-            });
-        }
-
-        private void CancelInspectorRefresh()
-        {
-            inspectorRefresh?.Pause();
-            inspectorRefresh = null;
-        }
-
-        private void BuildInspectorPanel()
-        {
-            BuildOverlayFrames();
-            BuildWorkspace();
-            UpdatePanels();
-        }
-
-        private void RefreshInspectorPanel()
-        {
-            CancelInspectorRefresh();
-            if (GraphView != null) RefreshTrace();
-            if (inspectorBody == null || GraphView == null || !GraphProcessorEditorSettings.InspectorActive.Value)
-                return;
-
-            DisposeProperties();
-            inspectorBody.Clear();
-            var selectedCount = GraphView.selection.Count;
-            if (selectedCount != 0) ClearVariableSelection();
-            if (selectedCount == 0 && DrawVariableInspector()) return;
-            inspectorHint.style.display = selectedCount == 1 && GraphView.selection[0] is BaseNodeView ? DisplayStyle.None : DisplayStyle.Flex;
-            inspectorHint.text = selectedCount == 0 ? "图概览" : $"已选择 {selectedCount} 项";
-            RefreshBreadcrumbs();
-            if (selectedCount == 0)
-            {
-                var graphInfo = new Label($"节点  {GraphProcessor?.Model?.nodes?.Count ?? 0}\n连线  {GraphProcessor?.Model?.connections?.Count ?? 0}\n分组  {GraphProcessor?.Model?.groups?.Count ?? 0}\n便签  {GraphProcessor?.Model?.notes?.Count ?? 0}");
-                graphInfo.style.whiteSpace = WhiteSpace.Normal;
-                graphInfo.style.color = new Color(0.82f, 0.86f, 0.95f, 0.95f);
-                inspectorBody.Add(graphInfo);
-                return;
-            }
-
-            if (selectedCount > 1) AddBatchFields();
-            var subgraphAssets = CollectSelectedSubgraphAssets();
-            if (subgraphAssets.Count > 0)
-            {
-                var sectionTitle = new Label("关联子图");
-                sectionTitle.style.unityFontStyleAndWeight = FontStyle.Bold;
-                sectionTitle.style.marginTop = 6;
-                sectionTitle.style.marginBottom = 4;
-                inspectorBody.Add(sectionTitle);
-
-                for (var i = 0; i < subgraphAssets.Count; i++)
-                {
-                    var subgraphAsset = subgraphAssets[i];
-                    var btnOpenSubgraph = new Button(() => OpenSubgraph(subgraphAsset));
-                    btnOpenSubgraph.text = $"打开 {(subgraphAsset as UnityObject)?.name ?? subgraphAsset.GraphType.Name}";
-                    btnOpenSubgraph.style.marginBottom = 2;
-                    inspectorBody.Add(btnOpenSubgraph);
-                }
-            }
-
-            foreach (var item in GraphView.selection)
-            {
-                var title = new Label(item.GetType().Name);
-                title.style.unityFontStyleAndWeight = FontStyle.Bold;
-                title.style.marginTop = 6;
-                inspectorBody.Add(title);
-                if (item is BaseNodeView node)
-                {
-                    if (selectedCount == 1 && node.ViewModel is IBlueprintHeader header)
-                    {
-                        title.RemoveFromHierarchy();
-                        var summary = new VisualElement { name = "InspectorSummary" };
-                        var icon = new VisualElement { name = "InspectorIcon" };
-                        var glyph = BlueprintArt.Glyph(header.IconName, 23);
-                        glyph.tintColor = node.ViewModel.TitleColor.ToColor();
-                        icon.style.backgroundColor = Color.Lerp(BlueprintArt.ColorOf("#21242a"), glyph.tintColor, .15f);
-                        icon.Add(glyph);
-                        summary.Add(icon);
-                        var labels = new VisualElement();
-                        labels.Add(new Label(node.ViewModel.Title) { name = "SummaryTitle" });
-                        labels.Add(new Label($"{header.Category}　·　#{node.ViewModel.ID:000}") { name = "SummaryMeta" });
-                        summary.Add(labels);
-                        inspectorBody.Add(summary);
-                        AddNodeProperties(node, inspectorBody);
-                        continue;
-                    }
-                    title.text = node.ViewModel.Title;
-                    title.AddToClassList("gp-title");
-                    var meta = new Label($"{node.ViewModel.ModelType.Name}   ·   #{node.ViewModel.ID}");
-                    meta.AddToClassList("gp-meta");
-                    inspectorBody.Add(meta);
-                    if (selectedCount == 1) AddNodeProperties(node, inspectorBody);
-                }
-                else if (item is GroupView group)
-                {
-                    title.text = group.ViewModel.GroupName;
-                    inspectorBody.Add(new Label($"成员节点  {group.ViewModel.Nodes.Count}"));
-                    if (selectedCount == 1) AddGroupSizeFields(group);
-                }
-                else if (item is StickyNoteView note)
-                    inspectorBody.Add(new Label(note.ViewModel.Title));
-                else if (item is BaseConnectionView connection)
-                    inspectorBody.Add(new Label($"{connection.ViewModel.FromNodeID}:{connection.ViewModel.FromPortName} -> {connection.ViewModel.ToNodeID}:{connection.ViewModel.ToPortName}"));
-            }
-
-        }
-
-        private void AddGroupSizeFields(GroupView group)
-        {
-            var model = group.ViewModel;
-            var manual = new Toggle("手动尺寸") { name = "ManualGroupSize", value = model.ManualSize };
-            var size = new Vector2IntField("宽度 / 高度") { name = "GroupSize", value = new Vector2Int(model.Size.x, model.Size.y) };
-            size.SetEnabled(model.ManualSize);
-            manual.RegisterValueChangedCallback(evt =>
-            {
-                var rect = group.GetPosition();
-                var dimensions = evt.newValue && rect.width > 0 && rect.height > 0
-                    ? rect.size.ToInternalVector2Int() : model.Size;
-                group.SetBounds(dimensions, evt.newValue);
-                size.SetValueWithoutNotify(new Vector2Int(model.Size.x, model.Size.y));
-                size.SetEnabled(evt.newValue);
-            });
-            size.RegisterValueChangedCallback(evt =>
-            {
-                if (!model.ManualSize) return;
-                var dimensions = new InternalVector2Int(Mathf.Max(1, evt.newValue.x), Mathf.Max(1, evt.newValue.y));
-                group.SetBounds(dimensions, true);
-                size.SetValueWithoutNotify(new Vector2Int(dimensions.x, dimensions.y));
-            });
-            inspectorBody.Add(manual);
-            inspectorBody.Add(size);
-        }
-
-        private List<IGraphAsset> CollectSelectedSubgraphAssets()
-        {
-            var result = new List<IGraphAsset>(4);
-            if (GraphView == null)
-                return result;
-
-            var set = new HashSet<IGraphAsset>();
-            foreach (var item in GraphView.selection)
-            {
-                if (!(item is BaseNodeView nodeView))
-                    continue;
-
-                var model = nodeView.ViewModel?.Model;
-                if (model == null)
-                    continue;
-
-                var modelType = model.GetType();
-                var fields = modelType.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-                for (var i = 0; i < fields.Length; i++)
-                {
-                    var field = fields[i];
-                    if (!typeof(UnityObject).IsAssignableFrom(field.FieldType))
-                        continue;
-
-                    var value = field.GetValue(model);
-                    if (value is IGraphAsset graphAsset && set.Add(graphAsset))
-                        result.Add(graphAsset);
-                }
-            }
-
-            return result;
-        }
-
-        #endregion
 
         #region Static
 
@@ -749,10 +485,32 @@ namespace Atom.GraphProcessor.Editors
             return window;
         }
 
+        private static IGraphAsset AssetOf(IGraphOwner owner) =>
+            (owner as IGraphAssetOwner)?.GraphAsset ?? owner as IGraphAsset;
+
+        // 资产按 Unity 对象识别，内存图按模型实例识别。检查必须早于克隆、切图提示和窗口分配。
+        private static BaseGraphWindow FocusExisting(IGraphAsset asset, BaseGraph model, BaseGraphWindow except = null)
+        {
+            foreach (var open in Resources.FindObjectsOfTypeAll<BaseGraphWindow>())
+            {
+                if (!open || open == except) continue;
+                bool same = asset != null && (ReferenceEquals(open.openingAsset, asset) ||
+                    ReferenceEquals(open.GraphAsset, asset) || asset is UnityObject target && target && target == open.UnityGraphAsset && open.EditDocument != null);
+                if (!same && (model == null || !ReferenceEquals(open.GraphProcessor?.Model, model))) continue;
+                if (open.rootVisualElement.panel != null) open.Focus();
+                return open;
+            }
+            return null;
+        }
+
         /// <summary> 从GraphOwner打开Graph </summary>
         public static BaseGraphWindow Open(IGraphOwner graphOwner)
         {
-            var window = GetGraphWindow(graphOwner.Graph.ModelType);
+            var asset = AssetOf(graphOwner);
+            var graph = asset == null ? graphOwner.Graph : null;
+            var existing = FocusExisting(asset, graph?.Model);
+            if (existing != null) return existing;
+            var window = GetGraphWindow(asset?.GraphType ?? graph.ModelType);
             window.LoadFromGraphOwner(graphOwner);
             return window;
         }
@@ -760,14 +518,14 @@ namespace Atom.GraphProcessor.Editors
         /// <summary> 从GraphAssetOwner打开Graph </summary>
         public static BaseGraphWindow Open(IGraphAssetOwner graphAssetOwner)
         {
-            var window = GetGraphWindow(graphAssetOwner.Graph.ModelType);
-            window.LoadFromGraphAssetOwner(graphAssetOwner);
-            return window;
+            return Open((IGraphOwner)graphAssetOwner);
         }
 
         /// <summary> 从GraphAsset打开Graph </summary>
         public static BaseGraphWindow Open(IGraphAsset graphAsset)
         {
+            var existing = FocusExisting(graphAsset, null);
+            if (existing != null) return existing;
             var window = GetGraphWindow(graphAsset.GraphType);
             window.LoadFromGraphAsset(graphAsset);
             return window;
@@ -776,6 +534,8 @@ namespace Atom.GraphProcessor.Editors
         /// <summary> 打开Graph </summary>
         public static BaseGraphWindow Open(BaseGraphProcessor graph)
         {
+            var existing = FocusExisting(null, graph.Model);
+            if (existing != null) return existing;
             var window = GetGraphWindow(graph.ModelType);
             window.LoadFromGraphVM(graph);
             return window;
@@ -784,6 +544,8 @@ namespace Atom.GraphProcessor.Editors
         /// <summary> 打开Graph </summary>
         public static BaseGraphWindow Open(BaseGraph graph)
         {
+            var existing = FocusExisting(null, graph);
+            if (existing != null) return existing;
             var window = GetGraphWindow(graph.GetType());
             window.LoadFromGraph(graph);
             return window;

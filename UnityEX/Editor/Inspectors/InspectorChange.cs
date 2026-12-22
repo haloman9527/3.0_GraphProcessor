@@ -6,14 +6,14 @@ using UnityEditor;
 namespace Atom.GraphProcessor.Editors
 {
     // Odin 直接写模型。只保存当前节点的 Unity 可序列化字段，历史不持有 PropertyTree 或控件。
-    internal sealed class InspectorChange : IGraphCommand
+    internal sealed class InspectorChange : GraphCommand
     {
         private readonly BaseNodeProcessor node;
-        public BaseGraphProcessor Target => node.Owner;
+        public override BaseGraphProcessor Target => node.Owner;
         private readonly string before;
         private string after;
         private bool initial = true;
-        public string Description => $"修改节点 #{node.ID}";
+        public override string Description => $"修改节点 #{node.ID}";
         private InspectorChange(BaseNodeProcessor node)
         {
             this.node = node;
@@ -45,14 +45,14 @@ namespace Atom.GraphProcessor.Editors
             if (entry != null) foreach (var parameter in entry.Parameters.Values) node.OnParameterChanged(parameter.Name);
             else node.OnParameterChanged(string.Empty);
         }
-        public CommandResult Execute()
+        internal override CommandResult ExecuteCore()
         {
             if (initial) Notify();
             else Restore(after);
             initial = false;
             return CommandResult.Success();
         }
-        public CommandResult Undo() { Restore(before); return CommandResult.Success(); }
+        internal override CommandResult UndoCore() { Restore(before); return CommandResult.Success(); }
     }
 }
 #endif

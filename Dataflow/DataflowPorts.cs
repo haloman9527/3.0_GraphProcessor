@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 #if UNITY_5_3_OR_NEWER
 using UnityEngine;
@@ -6,15 +5,6 @@ using UnityEngine;
 
 namespace Atom.GraphProcessor
 {
-    // 只有数据流节点需要选择缓存策略，普通端口不持有执行状态。
-    public sealed class DataflowPort : PortProcessor
-    {
-        public bool CachePerEvaluation { get; set; }
-
-        public DataflowPort(string name, BasePort.Direction direction, BasePort.Capacity capacity, Type type)
-            : base(name, direction, capacity, type) { }
-    }
-
     public static class DataflowPorts
     {
         public static object GetConnectionValue(this PortProcessor port) => port.GetConnectionValue<object>();
@@ -45,6 +35,7 @@ namespace Atom.GraphProcessor
             var context = current ?? new GraphEvaluationContext();
             foreach (var connection in port.Connections)
             {
+                if (!connection.IsActive) continue;
                 var source = port.Direction.IsInput() ? connection.FromPort : connection.ToPort;
                 if (!GraphEvaluationContext.CanRead<T>(source))
                     continue;

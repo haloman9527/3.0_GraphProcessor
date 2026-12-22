@@ -246,6 +246,11 @@ namespace Atom.GraphProcessor.Editors
             {
                 foreach (var entry in profile.Registry.Entries)
                 {
+                    if (entry.Presentation is NodePresentation display)
+                    {
+                        if (!display.Hidden) nodeMenu.entries.Add(new NodeMenuWindow.NodeEntry(display.Path, display.Path.Split('/'), entry.ModelType));
+                        continue;
+                    }
                     var info = GraphProcessorUtil.GetNodeStaticInfo(entry.ModelType);
                     if (!info.Hidden) nodeMenu.entries.Add(new NodeMenuWindow.NodeEntry(info.Path, info.Menu, entry.ModelType));
                 }
@@ -348,7 +353,7 @@ namespace Atom.GraphProcessor.Editors
 
                 model.id = GraphProcessorUtil.GenerateId();
                 model.position = InternalVector2Int.zero;
-                return ViewModelFactory.ProduceViewModel(model) as BaseNodeProcessor;
+                return ViewModel.CreateProcessor(model);
             }
             catch
             {
@@ -400,18 +405,14 @@ namespace Atom.GraphProcessor.Editors
             m_CompatibilityPreviewPorts.Clear();
         }
 
-        private sealed class CreateConnectedNodeCommand : IGraphCommand
+        private sealed class CreateConnectedNodeCommand : CommandService.CombinedCommands
         {
-            private readonly ICommand command;
-            public BaseGraphProcessor Target { get; }
-            public string Description => "创建并连接节点";
+            public override string Description => "创建并连接节点";
             public CreateConnectedNodeCommand(BaseGraphProcessor graph, BaseNodeProcessor node, PortProcessor from, PortProcessor to)
             {
-                Target = graph;
-                command = new CommandService.CombinedCommands().Add(new AddNodeCommand(graph, node)).Add(new ConnectCommand(graph, from, to));
+                Add(new AddNodeCommand(graph, node));
+                Add(new ConnectCommand(graph, from, to));
             }
-            public CommandResult Execute() => command.Execute();
-            public CommandResult Undo() => command.Undo();
         }
 
         public override EventPropagation DeleteSelection()

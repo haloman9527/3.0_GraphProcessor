@@ -75,6 +75,15 @@ namespace Atom.GraphProcessor
                     continue;
                 }
                 if (a.type != b.type) result.changes.Add(new GraphChange { op = "replace", id = id, before = a.type, after = b.type });
+                if (a.ports.Any(p => p.variablePin) || b.ports.Any(p => p.variablePin))
+                {
+                    var oldPins = a.ports.Where(p => p.variablePin).Select(p => p.name).ToArray();
+                    var newPins = b.ports.Where(p => p.variablePin).Select(p => p.name).ToArray();
+                    if (!oldPins.Intersect(newPins).SequenceEqual(newPins.Intersect(oldPins)))
+                        result.changes.Add(new GraphChange { op = "reorderPins", id = id, before = oldPins, after = newPins });
+                    foreach (var pin in oldPins.Except(newPins)) result.changes.Add(new GraphChange { op = "removePin", id = id, parameter = pin });
+                    foreach (var pin in newPins.Except(oldPins)) result.changes.Add(new GraphChange { op = "addPin", id = id, parameter = pin });
+                }
                 if (layout && (a.x != b.x || a.y != b.y))
                     result.changes.Add(new GraphChange { op = "move", id = id, before = new[] { a.x, a.y }, after = new[] { b.x, b.y } });
                 var fields = new SortedSet<string>(StringComparer.Ordinal);
@@ -85,7 +94,7 @@ namespace Atom.GraphProcessor
                     object x = null, y = null;
                     bool had = a.parameters?.TryGetValue(field, out x) == true;
                     bool has = b.parameters?.TryGetValue(field, out y) == true;
-                    if (had != has || !Equals(x, y))
+                    if (had != has || !GraphRuntimeUtil.SameValue(x, y))
                         result.changes.Add(new GraphChange { op = "set", id = id, parameter = field, before = x, after = y });
                 }
             }

@@ -91,6 +91,13 @@ namespace Atom.GraphProcessor
                     ReportDiagnostic($"[CapacityConflict] 单连接端口冲突 {edge.fromNode}:{edge.fromPort} → {edge.toNode}:{edge.toPort}");
                     continue;
                 }
+                if (!TryValidateConnection(from, to, out var reason))
+                {
+                    ReportDiagnostic($"[InvalidConnection] {edge.fromNode} → {edge.toNode} {reason}");
+                    continue;
+                }
+                from.Infer(to.PortType);
+                to.Infer(from.PortType);
                 var connection = (BaseConnectionProcessor)ViewModelFactory.ProduceViewModel(edge);
                 connection.Owner = this;
                 from.m_Connections.Add(connection);
@@ -111,6 +118,7 @@ namespace Atom.GraphProcessor
 
         public BaseConnectionProcessor Connect(PortProcessor fromPort, PortProcessor toPort)
         {
+            GraphEditSession.RequireWrite(this);
             if (!CanConnect(fromPort, toPort, out _))
                 return null;
 
@@ -128,6 +136,7 @@ namespace Atom.GraphProcessor
 
         public void Connect(BaseConnectionProcessor connection)
         {
+            GraphEditSession.RequireWrite(this);
             if (connection == null)
                 return;
 
@@ -158,12 +167,16 @@ namespace Atom.GraphProcessor
             if (edge.Owner != null || from.Capacity == BasePort.Capacity.Single && from.Connections.Count != 0 ||
                 to.Capacity == BasePort.Capacity.Single && to.Connections.Count != 0)
                 throw new InvalidOperationException("端口已被占用，无法恢复原连线。");
+            if (!TryValidateConnection(from, to, out var reason)) throw new InvalidOperationException(reason);
+            from.Infer(to.PortType);
+            to.Infer(from.PortType);
             edge.Owner = this;
             edge.Enable();
             m_Connections.Insert(index, edge);
             Model.connections.Insert(modelIndex, edge.Model);
             from.InsertConnection(edge, fromIndex);
             to.InsertConnection(edge, toIndex);
+            ActiveChanges?.Edge(edge, true, from.IsExecution);
             m_GraphEvents.Publish(new AddConnectionEventArgs(edge));
         }
 
@@ -171,6 +184,7 @@ namespace Atom.GraphProcessor
 
         public void Disconnect(BaseConnectionProcessor connection)
         {
+            GraphEditSession.RequireWrite(this);
             if (connection == null || connection.Owner != this)
                 return;
 
@@ -185,29 +199,27 @@ namespace Atom.GraphProcessor
             }
 
             m_Connections.Remove(connection);
+            fromPort?.ResetInference();
+            toPort?.ResetInference();
             Model.connections.Remove(connection.Model);
+            ActiveChanges?.Edge(connection, false, fromPort?.IsExecution == true);
             connection.Owner = null;
             m_GraphEvents.Publish(new RemoveConnectionEventArgs(connection));
         }
 
         public void Disconnect(BaseNodeProcessor node)
         {
+            GraphEditSession.RequireWrite(this);
             if (node == null || node.Owner != this)
                 return;
 
-            for (int i = 0; i < m_Connections.Count; i++)
-            {
-                var connection = m_Connections[i];
-                if (connection.FromNodeID == node.ID || connection.ToNodeID == node.ID)
-                {
-                    Disconnect(connection);
-                    i--;
-                }
-            }
+            foreach (var port in node.Ports.Values)
+                if (port.Connections.Count != 0) Disconnect(port);
         }
 
         public void Disconnect(PortProcessor port)
         {
+            GraphEditSession.RequireWrite(this);
             if (port?.Owner?.Owner != this)
                 return;
 
@@ -226,6 +238,7 @@ namespace Atom.GraphProcessor
 
         public void RevertDisconnect(BaseConnectionProcessor connection)
         {
+            GraphEditSession.RequireWrite(this);
             if (connection == null ||
                 !m_Nodes.TryGetValue(connection.FromNodeID, out var fromNode) ||
                 !fromNode.Ports.TryGetValue(connection.FromPortName, out var fromPort) ||
@@ -250,6 +263,7 @@ namespace Atom.GraphProcessor
             if (connection == null)
                 throw new ArgumentNullException(nameof(connection));
 
+            if (connection.Owner != null) throw new InvalidOperationException("连接已经属于另一张图或已挂载。");
             if (!CanConnect(fromPort, toPort, out var error))
                 throw new InvalidOperationException(error);
 
@@ -258,6 +272,8 @@ namespace Atom.GraphProcessor
             if (toPort.Capacity == BasePort.Capacity.Single)
                 Disconnect(toPort);
 
+            fromPort.Infer(toPort.PortType);
+            toPort.Infer(fromPort.PortType);
             connection.Owner = this;
             connection.Enable();
             m_Connections.Add(connection);
@@ -266,6 +282,7 @@ namespace Atom.GraphProcessor
             fromPort.ConnectTo(connection);
             toPort.ConnectTo(connection);
 
+            ActiveChanges?.Edge(connection, true, connection.FromPort.IsExecution);
             m_GraphEvents.Publish(new AddConnectionEventArgs(connection));
         }
 
@@ -289,6 +306,7 @@ namespace Atom.GraphProcessor
                 return false;
             }
 
+            if (!fromPort.IsActive || !toPort.IsActive) { error = "条件端口已停用。"; return false; }
             if (!TryValidateConnection(fromPort, toPort, out error)) return false;
             return CheckGraphRules(fromPort, toPort, out error);
         }
@@ -309,7 +327,7 @@ namespace Atom.GraphProcessor
         // 节点库的临时节点还没有加入图，只检查端口自身的连接契约。
         public static bool ArePortsCompatible(PortProcessor from, PortProcessor to)
         {
-            return TryValidateConnection(from, to, out _);
+            return from?.IsActive == true && to?.IsActive == true && TryValidateConnection(from, to, out _);
         }
 
         private static bool TryValidateConnection(PortProcessor fromPort, PortProcessor toPort, out string error)
@@ -344,7 +362,8 @@ namespace Atom.GraphProcessor
                 return false;
             }
 
-            if (!ArePortTypesCompatible(fromPort, toPort))
+            if (fromPort.IsExecution != toPort.IsExecution ||
+                !ArePortTypesCompatible(fromPort, toPort))
             {
                 error = $"Incompatible port types {fromPort.PortType?.Name ?? "Any"}->{toPort.PortType?.Name ?? "Any"}";
                 return false;
@@ -356,6 +375,14 @@ namespace Atom.GraphProcessor
 
         private static bool ArePortTypesCompatible(PortProcessor from, PortProcessor to)
         {
+            if (from.IsWildcard || to.IsWildcard)
+            {
+                if (from.IsWildcard && to.IsWildcard) return false;
+                var variable = from.IsWildcard ? from : to;
+                var type = from.IsWildcard ? to.PortType : from.PortType;
+                return type != typeof(object) && !typeof(BaseNodeProcessor).IsAssignableFrom(type) &&
+                    (variable.PortType == typeof(object) || variable.PortType == type);
+            }
             // 行为树等结构端口指定的是对端处理器约束，数据端口则指定传递的值类型。
             if (typeof(BaseNodeProcessor).IsAssignableFrom(from.PortType) &&
                 typeof(BaseNodeProcessor).IsAssignableFrom(to.PortType))

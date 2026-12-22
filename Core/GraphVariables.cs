@@ -12,8 +12,37 @@ namespace Atom.GraphProcessor
             return null;
         }
 
-        public static GraphVariable Find(BaseGraphProcessor graph, string id) =>
-            graph?.Model.variables.Find(v => v != null && v.id == id);
+        public static GraphVariable Find(BaseGraphProcessor graph, string id)
+        {
+            int index = graph?.VariableSlot(id) ?? -1;
+            return index < 0 ? null : graph.Model.variables[index];
+        }
+
+        public static CommandResult Rebind(GraphEditSession session, BaseNodeProcessor node, string id)
+        {
+            var graph = session.Graph;
+            if (!(node?.Model is GraphVariableNode reference) || !GraphCommandResults.Active(graph, node))
+                return GraphEditSession.Fail("引用节点不属于当前图。");
+            if (!Compatible(Find(graph, id), reference)) return GraphEditSession.Fail("变量不存在、类型不符或禁止写入。");
+            string previous = reference.variableId;
+            if (previous == id) return CommandResult.Success();
+            void Apply(string expected, string next)
+            {
+                var value = Find(graph, next);
+                if (!GraphCommandResults.Active(graph, node) || reference.variableId != expected || !Compatible(value, reference))
+                    throw new InvalidOperationException("变量引用已失效。");
+                graph.TrackVariable(node, false);
+                reference.variableId = next;
+                graph.TrackVariable(node, true);
+                UpdateTitle(node, reference, value);
+                var changes = graph.ActiveChanges;
+                changes.Variables.Add(expected);
+                changes.Variables.Add(next);
+                changes.Fields.Add((node.ID, nameof(GraphVariableNode.variableId)));
+                changes.Titles = true;
+            }
+            return session.Execute(new VariableCommand(graph, () => Apply(previous, id), () => Apply(id, previous), "重新绑定变量"));
+        }
 
         private static bool Compatible(GraphVariable value, GraphVariableNode node) =>
             value != null && value.kind == node.kind && (!node.write || !value.readOnly);
@@ -68,12 +97,26 @@ namespace Atom.GraphProcessor
         public static void Remove(GraphEditSession session, string id) =>
             RequireSuccess(session.Execute(Change(session.Graph, id, null)));
 
+        internal sealed class VariableCommand : GraphCommand
+        {
+            private readonly ICommand command;
+            public override BaseGraphProcessor Target { get; }
+            public override string Description => command.Description;
+            public VariableCommand(BaseGraphProcessor graph, Action apply, Action undo, string description)
+            {
+                Target = graph;
+                command = new CommandService.ActionCommand(apply, undo, description);
+            }
+            internal override CommandResult ExecuteCore() => command.Execute();
+            internal override CommandResult UndoCore() => command.Undo();
+        }
+
         private static ICommand Change(BaseGraphProcessor graph, string id, GraphVariable replacement)
         {
             if (string.IsNullOrWhiteSpace(id)) throw new ArgumentException("缺少变量 ID。");
             if (replacement != null && !GraphCapabilities.AllowsVariables(graph)) throw new InvalidOperationException("当前图不支持黑板变量。");
             var list = graph.Model.variables;
-            int index = list.FindIndex(v => v?.id == id);
+            int index = graph.VariableSlot(id);
             var before = index < 0 ? null : list[index].Copy();
             var after = replacement?.Copy();
             if (after == null && before == null) throw new ArgumentException("变量已移除。");
@@ -86,8 +129,8 @@ namespace Atom.GraphProcessor
                 CheckType(after);
                 if (after.SameAs(before)) return null;
             }
-            foreach (var model in graph.Model.nodes)
-                if (model is GraphVariableNode node && node.variableId == id && !Compatible(after, node))
+            foreach (var processor in graph.VariableUsers(id))
+                if (processor.Model is GraphVariableNode node && !Compatible(after, node))
                     throw new InvalidOperationException($"节点 #{node.id} 正在引用该变量，请先移除不兼容的引用。");
 
             if (index < 0) index = list.Count;
@@ -96,12 +139,17 @@ namespace Atom.GraphProcessor
                 if (value == null) list.RemoveAt(index);
                 else if (insert) list.Insert(index, value.Copy());
                 else list[index] = value.Copy();
-                foreach (var processor in graph.Nodes.Values)
-                    if (processor.Model is GraphVariableNode node && node.variableId == id)
-                        UpdateTitle(processor, node, value);
+                if (value == null || insert && index < list.Count - 1) graph.IndexVariables();
+                graph.ActiveChanges?.Variable(graph, id);
+                foreach (var processor in graph.VariableUsers(id))
+                {
+                    var title = processor.Title;
+                    UpdateTitle(processor, (GraphVariableNode)processor.Model, value);
+                    if (graph.ActiveChanges != null) graph.ActiveChanges.Titles |= title != processor.Title;
+                }
             }
             string label = after == null ? "删除变量" : before == null ? "新增变量" : "修改变量";
-            return new CommandService.ActionCommand(() => Apply(after, before == null),
+            return new VariableCommand(graph, () => Apply(after, before == null),
                 () => Apply(before, after == null), label + " · " + (after ?? before).name);
         }
 

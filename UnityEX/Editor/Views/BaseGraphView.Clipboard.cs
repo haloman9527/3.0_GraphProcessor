@@ -79,7 +79,7 @@ namespace Atom.GraphProcessor.Editors
                 nodeModel.id = GraphProcessorUtil.GenerateId();
                 nodeModel.position = nodeModel.position + delta;
                 nodeIdMap[oldId] = nodeModel.id;
-                nodeVMs.Add(ViewModelFactory.ProduceViewModel(nodeModel) as BaseNodeProcessor);
+                nodeVMs.Add(ViewModel.CreateProcessor(nodeModel));
             }
 
             var noteVMs = new List<StickyNoteProcessor>(clip.Notes.Count);
@@ -136,6 +136,7 @@ namespace Atom.GraphProcessor.Editors
             foreach (var edge in connectionVMs)
             {
                 var link = GraphEdit.Unlink(edge);
+                link.sourceEdge = null;
                 link.op = "connect";
                 link.preparedEdge = edge;
                 edits.Add(link);

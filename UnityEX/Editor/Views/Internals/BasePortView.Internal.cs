@@ -1,4 +1,4 @@
-﻿#region 注 释
+#region 注 释
 
 /***
  *
@@ -99,6 +99,14 @@ namespace Atom.GraphProcessor.Editors
 
             ViewModel.PropertyChanged += OnViewModelChanged;
             InitBlueprint();
+            if (ViewModel.IsVariablePin)
+            {
+                var remove = new Button(() => GraphView.Context.Do(new GraphEditCommand(GraphView.ViewModel,
+                    new[] { GraphEdit.RemovePin(ViewModel) }))) { name = "RemovePin-" + ViewModel.Name, text = "−", tooltip = "移除此端口及连线，可撤销" };
+                remove.AddToClassList("gp-pin-remove");
+                Add(remove);
+            }
+            RefreshDynamic();
             this.DoInit();
         }
 
@@ -111,7 +119,7 @@ namespace Atom.GraphProcessor.Editors
             ViewModel.PropertyChanged -= OnViewModelChanged;
             if (node is BaseNodeView view) view.nodeBorder.UnregisterCallback<GeometryChangedEvent>(OnBorderChanged);
             ViewModel.OnConnectionChanged -= RefreshDefault;
-            GraphView.Context.Session.Changed -= RefreshValue;
+            if (readDefault != null) GraphView.Context.Unwatch(watchedNode, RefreshValue);
             UnregisterCallback<MouseDownEvent>(OnAltClick, TrickleDown.TrickleDown);
             this.DoUnInit();
         }
@@ -124,6 +132,7 @@ namespace Atom.GraphProcessor.Editors
         private Button sourceButton;
         private Label sourceLabel;
         private Action readDefault;
+        private long watchedNode;
 
         private void InitBlueprint()
         {
@@ -153,7 +162,7 @@ namespace Atom.GraphProcessor.Editors
                 result.AddToClassList("gp-result");
                 Add(result);
                 readDefault = () => GraphView.Context.Preview(port, result);
-                GraphView.Context.Session.Changed += RefreshValue;
+                GraphView.Context.Watch(watchedNode = port.Owner.ID, RefreshValue);
                 readDefault();
             }
             if (port.ParameterName != null)
@@ -163,15 +172,19 @@ namespace Atom.GraphProcessor.Editors
                 if (p == null || p.ValueType != port.PortType)
                     throw new ArgumentException($"{node.Title}.{port.Name} 默认值绑定无效。");
                 defaultField = PortFieldFactory.Create(GraphView.Context, node, p, port, true, out readDefault);
+                if (defaultField is Atom.UIElements.IScrubbableVectorField vector)
+                {
+                    defaultField.style.width = 72 * vector.Components.Count;
+                    this.node?.AddToClassList("gp-value-node");
+                }
                 Add(defaultField);
-                GraphView.Context.Session.Changed += RefreshValue;
+                GraphView.Context.Watch(watchedNode = port.Owner.ID, RefreshValue);
             }
             if (port.ValueMode == PortValueMode.InputDefault)
             {
-                sourceButton = new Button(() =>
-                {
-                    if (port.Connections.Count > 0) GraphView.Context.graphWindow.FocusNode(port.Connections[0].FromNodeID);
-                });
+                sourceButton = new Button { tooltip = "单击定位来源，双击选中" };
+                GraphView.Context.graphWindow.SelectionTools.BindNodeLink(sourceButton,
+                    () => port.Connections.Count == 0 ? (long?)null : port.Connections[0].FromNodeID);
                 sourceButton.AddToClassList("gp-source");
                 sourceButton.Add(BlueprintArt.Glyph("path", 13, "#a1e5bd"));
                 sourceLabel = new Label { pickingMode = PickingMode.Ignore };
@@ -201,10 +214,27 @@ namespace Atom.GraphProcessor.Editors
             GraphView.Context.Disconnect(ViewModel.Connections[0]);
         }
 
-        private void RefreshValue(GraphChangeSet change) => readDefault?.Invoke();
+        private void RefreshValue(GraphChangeSet change)
+        {
+            if (ViewModel.ValueMode == PortValueMode.OutputComputed || change.HasDirectChange(ViewModel.Owner.ID))
+                readDefault?.Invoke();
+        }
+
+        private void RefreshDynamic()
+        {
+            var port = ViewModel;
+            if (port.IsConditional)
+            {
+                style.display = port.IsActive || port.Connections.Count != 0 ? DisplayStyle.Flex : DisplayStyle.None;
+                style.opacity = port.IsActive ? 1f : .55f;
+                PortLabel.text = (port.DisplayName ?? port.Name) + (port.IsActive ? "" : "（停用）");
+            }
+            if (port.IsWildcard) PortLabel.text = port.Name + " · " + (port.PortType == typeof(object) ? "通配" : port.PortType.Name);
+        }
 
         private void RefreshDefault()
         {
+            RefreshDynamic();
             bool used = ViewModel.Connections.Count != 0;
             EnableInClassList("gp-connected", used);
             CapIconBG.style.borderLeftColor = CapIconBG.style.borderRightColor = portColor;
@@ -233,9 +263,13 @@ namespace Atom.GraphProcessor.Editors
             var port = sender as PortProcessor;
             switch (e.PropertyName)
             {
+                case nameof(PortProcessor.IsActive):
+                    RefreshDynamic();
+                    break;
                 case nameof(BasePort.portType):
                 {
                     this.portType = port.PortType;
+                    RefreshDynamic();
                     RefreshPortDescription();
                     break;
                 }

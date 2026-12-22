@@ -24,7 +24,7 @@ namespace Atom.GraphProcessor
     public enum PortValueMode { None, InputDefault, OutputConstant, OutputComputed }
 
     [ViewModel(typeof(BasePort))]
-    public class PortProcessor : ViewModel, IGraphElementProcessor
+    public partial class PortProcessor : ViewModel, IGraphElementProcessor
     {
         #region Fields
 
@@ -89,7 +89,7 @@ namespace Atom.GraphProcessor
         // 绑定只引用注册参数，实际值始终存储在节点模型上。
         public PortValueMode ValueMode { get; private set; }
         public string ParameterName { get; private set; }
-        public string DisplayName { get; private set; }
+        public string DisplayName { get; internal set; }
         public bool IsExecution { get; protected set; }
 
         public PortProcessor BindValue(PortValueMode mode, string parameter = null, string label = null)
@@ -109,7 +109,7 @@ namespace Atom.GraphProcessor
         }
 
         public GraphNodeRegistry.Parameter BoundParameter => ParameterName == null ? null :
-            (Owner?.Owner as IGraphProfile)?.Registry.Find(Owner.ModelType)?.Find(ParameterName);
+            (Owner?.Definition ?? (Owner?.Owner as IGraphProfile)?.Registry.Find(Owner.ModelType))?.Find(ParameterName);
 
         public bool HideLabel
         {

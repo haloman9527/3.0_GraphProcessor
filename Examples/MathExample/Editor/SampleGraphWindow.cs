@@ -56,17 +56,9 @@ public class SampleGraphWindow : BaseGraphWindow
 
         void AddRow(string id, string label)
         {
-            var row = new Button(() =>
-            {
-                if (!GraphView.NodeViews.TryGetValue(GraphTransaction.ParseId(id), out var view))
-                {
-                    ShowNotification(new GUIContent("节点已移除，请重新追踪。"));
-                    return;
-                }
-                GraphView.ClearSelection();
-                GraphView.AddToSelection(view);
-                GraphView.FrameSelection();
-            }) { text = label, tooltip = label };
+            var row = CreateNodeLink(GraphTransaction.ParseId(id), "节点已移除，请重新追踪。");
+            row.text = label;
+            row.tooltip = label + " · 单击定位，双击选中";
             list.Add(row);
         }
     }

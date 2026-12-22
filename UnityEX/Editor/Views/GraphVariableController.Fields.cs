@@ -1,20 +1,22 @@
 #if UNITY_EDITOR
 using System;
-using Atom.UIElements;
+using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
+using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
+using Atom.UIElements;
 
 namespace Atom.GraphProcessor.Editors
 {
-    public abstract partial class BaseGraphWindow
+    internal sealed partial class GraphVariableController
     {
-        private static Color VariableColor(VariableKind kind) => BlueprintArt.ColorOf(kind switch
+        internal static Color VariableColor(VariableKind kind) => BlueprintArt.ColorOf(kind switch
         {
             VariableKind.Float => "#80e9a8", VariableKind.Int => "#77e3a6",
             VariableKind.Bool => "#fa666e", VariableKind.String => "#85dcd8",
-            VariableKind.Vector2 => "#e6ad66", VariableKind.Vector3 => "#f4ce68", _ => "#d5a6f6"
+            VariableKind.Vector2 => "#e6ad66", VariableKind.Vector3 => "#f4ce68", VariableKind.Vector4 => "#f1de88", _ => "#d5a6f6"
         });
 
         private VisualElement VariableRow(GraphVariable item, int references)
@@ -30,11 +32,11 @@ namespace Atom.GraphProcessor.Editors
             var name = new Label(item.name);
             name.AddToClassList("var-name");
             handle.Add(name);
-            row.Add(handle);
+            var count = new Button { text = references.ToString(), tooltip = "单击依次定位引用，双击选中全部引用" };
             BindVariableDrag(handle, item);
             row.RegisterCallback<PointerDownEvent>(e =>
             {
-                if (e.button != 0) return;
+                if (e.button != 0 || e.target == count || e.target is VisualElement target && count.Contains(target)) return;
                 if (selectedVariable != item.id) SelectVariable(item.id);
                 if (e.clickCount == 2 && handle.worldBound.Contains(e.position)) LocateVariable(item.id);
             }, TrickleDown.TrickleDown);
@@ -50,9 +52,9 @@ namespace Atom.GraphProcessor.Editors
             row.AddManipulator(new ContextualMenuManipulator(e =>
             {
                 e.menu.AppendAction("重命名  F2", _ => RenameVariable(item.id));
-                e.menu.AppendAction("创建读取节点", _ => PlaceVariable(item, false, GraphView.worldBound.center));
-                if (!item.readOnly && GraphCapabilities.AllowsVariables(GraphProcessor, true))
-                    e.menu.AppendAction("创建写入节点", _ => PlaceVariable(item, true, GraphView.worldBound.center));
+                e.menu.AppendAction("创建读取节点", _ => PlaceVariable(item, false, window.GraphView.worldBound.center));
+                if (!item.readOnly && GraphCapabilities.AllowsVariables(window.GraphProcessor, true))
+                    e.menu.AppendAction("创建写入节点", _ => PlaceVariable(item, true, window.GraphView.worldBound.center));
                 e.menu.AppendAction("查找引用", _ => LocateVariable(item.id));
                 e.menu.AppendSeparator();
                 e.menu.AppendAction("删除", _ => DeleteVariable(item.id));
@@ -61,90 +63,105 @@ namespace Atom.GraphProcessor.Editors
             var value = VariableField(item, true);
             value.name = "Inline-" + item.id;
             value.AddToClassList("var-value");
-            row.Add(value);
-            var count = new Button(() => LocateVariable(item.id)) { text = references.ToString(), tooltip = "定位引用节点" };
+            long? lastReference = null;
+            GraphSelectionController.BindNavigation(count, select =>
+            {
+                if (select) { LocateVariable(item.id); return; }
+                var users = VariableUsers(item.id).ToArray();
+                if (users.Length == 0) { window.ShowNotification(new GUIContent("该变量暂无引用")); return; }
+                int next = (Array.FindIndex(users, user => user.ID == lastReference) + 1) % users.Length;
+                lastReference = users[next].ID;
+                window.PingNode(users[next].ID);
+            });
             count.AddToClassList("var-count");
-            row.Add(count);
+            if (BlackboardController.NeedsValueRow(item.kind))
+            {
+                row.AddToClassList("var-vector-row");
+                var header = new VisualElement();
+                header.AddToClassList("var-vector-header");
+                header.Add(handle);
+                header.Add(count);
+                row.Add(header);
+                row.Add(value);
+            }
+            else
+            {
+                row.Add(handle);
+                row.Add(value);
+                row.Add(count);
+            }
             return row;
+        }
+
+        private sealed class VariableBinding
+        {
+            internal string Id;
+            internal Type Type;
+            internal Action Refresh;
         }
 
         private VisualElement VariableField(GraphVariable item, bool inline)
         {
-            var label = inline ? null : "默认值";
-            switch (item.kind)
+            var binding = new PropertyEditorRegistry.Binding
             {
-                case VariableKind.Float: return Bind(new ScrubbableFloatField(label));
-                case VariableKind.Int: return Bind(new ScrubbableIntegerField(label));
-                case VariableKind.String: return Bind(new TextField(label) { isDelayed = true });
-                case VariableKind.Bool: return Bind(new Toggle(label));
-                case VariableKind.Color: return Bind(new UnityEditor.UIElements.ColorField(label));
-                case VariableKind.Vector2 when !inline: return Bind(new Vector2Field(label));
-                case VariableKind.Vector3 when !inline: return Bind(new Vector3Field(label));
-                default: return new Button(() => SelectVariable(item.id)) { text = item.kind.ToString(), tooltip = "在检查器编辑" };
-            }
-            VisualElement Bind<T>(BaseField<T> field)
+                Read = () => FindVariable(item.id) is GraphVariable current && current.kind == item.kind ? current.Value : item.Value,
+                Write = value => EditVariable(item.id, x => x.Value = value)
+            };
+            var field = window.Context.Editors.Create(new PropertyEditorContext { Label = inline ? null : "默认值", ValueType = item.ValueType,
+                Mode = inline ? PropertyDisplayMode.Blackboard : PropertyDisplayMode.Inspector, InitialValue = item.Value,
+                Options = PropertyDescriptor.Default }, binding);
+            if (field is IScrubbableVectorField)
             {
-                field.userData = item.id;
-                field.SetValueWithoutNotify((T)item.Value);
-                if (field is IScrubbableField numeric)
+                // 仅修改向量值，保留列表行和分量焦点，连续编辑时两侧始终读取同一个变量。
+                binding.Write = value => TryVariableEdit(() =>
                 {
-                    PortFieldFactory.BindScrubber(numeric, context.Session, item.id, () => context.Session.BeginVariableEdit(item.id));
-                }
-                field.RegisterValueChangedCallback(e =>
-                {
-                    if (field is IScrubbableField number && number.Scrubber.IsDragging) return;
-                    EditVariable(item.id, x => x.Value = e.newValue);
+                    var current = FindVariable(item.id);
+                    if (current == null || current.kind != item.kind) return;
+                    using var edit = window.Context.Session.BeginVariableEdit(item.id);
+                    var result = edit.Update(value);
+                    if (result.IsSuccess) result = edit.Commit();
+                    if (result.IsFailure) throw new InvalidOperationException(result.Issues.Count == 0 ? "向量修改失败。" : result.Issues[0].Message);
                 });
-                return field;
             }
+            field.userData = new VariableBinding { Id = item.id, Type = item.ValueType, Refresh = binding.Refresh };
+            binding.Refresh();
+            PortFieldFactory.BindScrubber(field, window.Context.Session, item.id, () => window.Context.Session.BeginVariableEdit(item.id), binding);
+            return field;
         }
 
         private static void SyncVariableValue(VisualElement field, GraphVariable item)
         {
-            if (field?.userData as string != item.id) return;
-            void Sync<T>(BaseField<T> input)
-            {
-                if (item.Value is T value && !Equals(value, input.value)) input.SetValueWithoutNotify(value);
-            }
-            switch (field)
-            {
-                case FloatField f: Sync(f); break;
-                case IntegerField i: Sync(i); break;
-                case TextField s: Sync(s); break;
-                case Toggle b: Sync(b); break;
-                case UnityEditor.UIElements.ColorField c: Sync(c); break;
-                case Vector2Field two: Sync(two); break;
-                case Vector3Field three: Sync(three); break;
-            }
+            if (field?.userData is VariableBinding binding && binding.Id == item.id && binding.Type == item.ValueType)
+                binding.Refresh();
         }
 
-        private void ClearVariableSelection(bool refresh = false)
+        internal void ClearVariableSelection(bool refresh = false)
         {
             if (selectedVariable == null) return;
             variableList?.Q("Variable-" + selectedVariable)?.RemoveFromClassList("current");
             selectedVariable = null;
-            if (refresh) RefreshInspectorPanel();
+            if (refresh) window.RefreshInspectorPanel();
         }
 
-        private void SelectVariable(string id)
+        internal void SelectVariable(string id)
         {
             if (blackboard == null || FindVariable(id) == null) return;
-            GraphView.ClearSelection();
+            window.GraphView.ClearSelection();
             ClearVariableSelection();
             selectedVariable = id;
             variableList.Q("Variable-" + id)?.AddToClassList("current");
-            ShowInspectorPage();
+            window.Panels.ShowInspectorPage();
         }
 
         private void LocateVariable(string id)
         {
             var nodes = VariableUsers(id).ToArray();
-            if (nodes.Length == 0) { SelectVariable(id); ShowNotification(new GUIContent("该变量暂无引用")); return; }
-            GraphView.ClearSelection();
+            if (nodes.Length == 0) { SelectVariable(id); window.ShowNotification(new GUIContent("该变量暂无引用")); return; }
+            window.GraphView.ClearSelection();
             foreach (var node in nodes)
-                if (GraphView.NodeViews.TryGetValue(node.ID, out var view)) GraphView.AddToSelection(view);
-            if (GraphView.selection.Count > 0) GraphView.FrameSelection();
-            RefreshInspectorPanel();
+                if (window.GraphView.NodeViews.TryGetValue(node.ID, out var view)) window.GraphView.AddToSelection(view);
+            if (window.GraphView.selection.Count > 0) window.GraphView.FrameSelection();
+            window.RefreshInspectorPanel();
         }
 
         private void RenameVariable(string id)
@@ -159,7 +176,7 @@ namespace Atom.GraphProcessor.Editors
         {
             var name = prefix;
             int i = 2;
-            while (GraphProcessor.Model.variables.Any(v => string.Equals(v?.name, name, StringComparison.OrdinalIgnoreCase))) name = prefix + i++;
+            while (window.GraphProcessor.Model.variables.Any(v => string.Equals(v?.name, name, StringComparison.OrdinalIgnoreCase))) name = prefix + i++;
             return new GraphVariable { name = name, kind = kind, scope = VariableScope.Local };
         }
 
@@ -167,25 +184,28 @@ namespace Atom.GraphProcessor.Editors
         {
             if (blackboard == null) return;
             var item = DraftVariable(kind, "新变量");
-            if (!TryVariableEdit(() => GraphVariables.Put(context.Session, item))) return;
+            if (!TryVariableEdit(() => GraphVariables.Put(window.Context.Session, item))) return;
             RevealVariable(item);
             RenameVariable(item.id);
         }
 
-        private void RevealVariable(GraphVariable item)
+        internal void RevealVariable(GraphVariable item)
         {
             if (blackboard == null) return;
             refreshVariables?.Pause();
             refreshVariables = null;
-            SelectBaseTab(-1);
-            if (!showBlackboard) ToggleBlackboard();
+            window.Panels.SelectBaseTab(-1);
+            if (!showBlackboard) window.Panels.ToggleBlackboard();
             onlyUnused = false;
             blackboardFoldout.Q("UnusedOnly").RemoveFromClassList("current");
             foldedScopes.Remove(ScopeLabel(item.scope));
             variableSearch.SetValueWithoutNotify("");
             RefreshBlackboardList();
             var controller = blackboard;
-            variableList.schedule.Execute(() => controller.Reveal(item.id));
+            variableList.schedule.Execute(() =>
+            {
+                if (controller == blackboard) controller.Reveal(item.id);
+            });
         }
 
         private bool TryVariableEdit(Action edit)
@@ -193,9 +213,9 @@ namespace Atom.GraphProcessor.Editors
             try { edit(); return true; }
             catch (Exception ex) when (ex is ArgumentException || ex is InvalidOperationException || ex is FormatException || ex is OverflowException)
             {
-                ShowNotification(new GUIContent(ex.Message));
+                window.ShowNotification(new GUIContent(ex.Message));
                 RefreshBlackboardList();
-                RefreshInspectorPanel();
+                window.RefreshInspectorPanel();
                 return false;
             }
         }
@@ -208,7 +228,7 @@ namespace Atom.GraphProcessor.Editors
             {
                 var copy = current.Copy();
                 change(copy);
-                GraphVariables.Put(context.Session, copy);
+                GraphVariables.Put(window.Context.Session, copy);
             });
         }
 
@@ -218,13 +238,13 @@ namespace Atom.GraphProcessor.Editors
             if (references != 0)
             {
                 SelectVariable(id);
-                ShowNotification(new GUIContent($"请先处理检查器中列出的 {references} 处引用"));
+                window.ShowNotification(new GUIContent($"请先处理检查器中列出的 {references} 处引用"));
                 return;
             }
-            if (TryVariableEdit(() => GraphVariables.Remove(context.Session, id))) ClearVariableSelection(true);
+            if (TryVariableEdit(() => GraphVariables.Remove(window.Context.Session, id))) ClearVariableSelection(true);
         }
 
-        private bool DrawVariableInspector()
+        internal bool DrawVariableInspector()
         {
             if (selectedVariable == null) return false;
             var item = FindVariable(selectedVariable);
@@ -270,7 +290,7 @@ namespace Atom.GraphProcessor.Editors
             var refs = new Label($"引用节点    {users.Count}");
             refs.AddToClassList("gp-section");
             inspectorBody.Add(refs);
-            foreach (var user in users) inspectorBody.Add(RelatedButton(user));
+            foreach (var user in users) inspectorBody.Add(window.SelectionTools.RelatedButton(user));
             inspectorBody.Add(new Button(() => DeleteVariable(item.id)) { text = "删除变量", name = "DeleteVariable" });
             return true;
         }

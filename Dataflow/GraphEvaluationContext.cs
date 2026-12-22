@@ -74,6 +74,16 @@ namespace Atom.GraphProcessor
             }
         }
 
+        // 只用于单张图的编辑预览。节点移除或替换时释放旧处理器的缓存引用。
+        public void InvalidatePreview(BaseGraphProcessor graph, GraphChangeSet change)
+        {
+            if (!preview || m_Visiting.Count != 0) throw new InvalidOperationException("需要空闲的预览上下文。");
+            if (change.FullRefresh || change.NodesChanged) { BeginRound(); return; }
+            foreach (var id in change.AffectedNodes)
+                if (graph.Nodes.TryGetValue(id, out var node))
+                    foreach (var port in node.OutPorts) m_Values.Remove(port);
+        }
+
         public void BeginRound()
         {
             if (transaction != null || m_Visiting.Count != 0)
@@ -151,6 +161,7 @@ namespace Atom.GraphProcessor
             value = default;
             if (m_Visiting.Count == 0)
                 LastError = null;
+            if (!port.IsActive) return Fail(port, "条件端口已停用");
             if (port.Capacity == BasePort.Capacity.Single && port.Connections.Count > 1)
                 return Fail(port, "单连接端口存在多个来源");
 
@@ -168,6 +179,7 @@ namespace Atom.GraphProcessor
 
             for (int i = 0; i < port.Connections.Count; i++)
             {
+                if (!port.Connections[i].IsActive) continue;
                 var source = port.Direction.IsInput() ? port.Connections[i].FromPort : port.Connections[i].ToPort;
                 if (CanRead<T>(source))
                     return TryEvaluate(source, out value);
@@ -178,11 +190,13 @@ namespace Atom.GraphProcessor
 
         internal static bool CanRead<T>(PortProcessor source)
         {
-            return source.Owner is IGetPortValue<T> || source.Owner is IGetPortValue;
+            return source.Owner is IGetPortValue<T> || source.Owner is IGetPortValue ||
+                source.ValueMode == PortValueMode.OutputConstant && source.BoundParameter != null;
         }
 
         internal bool TryEvaluate<T>(PortProcessor source, out T value)
         {
+            if (source != null && !source.IsActive) { value = default; return Fail(source, "条件端口已停用"); }
             value = default;
             if (preview && (source.IsExecution || (source.ValueMode != PortValueMode.OutputComputed && source.ValueMode != PortValueMode.OutputConstant)))
                 return Fail(source, "此输出未声明为可预览");
@@ -214,9 +228,15 @@ namespace Atom.GraphProcessor
                 if (!cacheable)
                     m_ImpureReads++;
 
-                if (source.Owner is IGetPortValue<T> typed)
+                // 同一节点可同时有常量与计算输出，绑定的常量直接读取模型。
+                if (source.ValueMode == PortValueMode.OutputConstant && source.BoundParameter is GraphNodeRegistry.Parameter binding)
+                {
+                    if (!TryCast(binding.Read(source.Owner.Model), out value))
+                        return Fail(source, $"常量值无法转换为 {typeof(T).Name}");
+                }
+                else if (source.Owner is IGetPortValue<T> typed)
                     value = typed.GetValue(source.Name);
-                else if (!TryCast(((IGetPortValue)source.Owner).GetValue(source.Name), out value))
+                else if (!(source.Owner is IGetPortValue provider) || !TryCast(provider.GetValue(source.Name), out value))
                     return Fail(source, $"输出值无法转换为 {typeof(T).Name}");
 
                 if (m_Failures != failures)
