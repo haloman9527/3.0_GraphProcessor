@@ -174,9 +174,6 @@ namespace Atom.GraphProcessor.Editors
             counts = new Label();
             status.Add(diagnosticBadge);
             status.Add(counts);
-            status.Add(new Label("拖动端口接线　·　双击连线断开　·　左右拖动 ↔ 调值") { name = "GraphHint" });
-            status.Add(Separator());
-            status.Add(new Label("Unity 编辑器　/　Ctrl+S 保存") { name = "GraphMode" });
             problems = window.AddOverlay("Issues", "图诊断", ToggleProblems);
             problems.style.display = DisplayStyle.None;
             RefreshStatus();

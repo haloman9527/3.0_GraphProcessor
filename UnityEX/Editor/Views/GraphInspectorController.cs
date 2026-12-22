@@ -297,7 +297,8 @@ namespace Atom.GraphProcessor.Editors
             {
                 if (input.IsExecution) continue;
                 var p = input.BoundParameter;
-                if (p == null && !(input is BlueprintPort)) continue;
+                if (p == null && !(input is BlueprintPort) && (input.Capacity != BasePort.Capacity.Single ||
+                    input.IsWildcard || input.IsVariablePin || node.Definition == null)) continue;
                 var slot = new VisualElement();
                 inputs.Add(slot);
                 slot.AddToClassList("bp-slot");

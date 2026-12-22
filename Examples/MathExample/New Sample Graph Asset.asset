@@ -13,25 +13,82 @@ MonoBehaviour:
   m_Name: New Sample Graph Asset
   m_EditorClassIdentifier: 
   data:
-    zoom: 1
+    zoom: 1.15
     pan:
-      x: -313
-      y: 313
+      x: -318
+      y: 435
     nodes:
-    - rid: 4580484562362827111
-    - rid: 4580484562362827112
-    - rid: 4580484562362827113
-    - rid: 4580484562362827114
-    - rid: 4580484562362827115
-    - rid: 4580484562362827116
-    - rid: 4580484562362827117
-    - rid: 4580484562362827118
+    - rid: 4580484577923433306
+    - rid: 4580484577923433307
+    - rid: 4580484577923433308
+    - rid: 4580484577923433309
+    - rid: 4580484577923433310
+    - rid: 4580484577923433311
+    - rid: 4580484577923433312
+    - rid: 4580484577923433313
+    - rid: 4580484577923433314
+    identities:
+    - id: 2
+      position:
+        x: 448
+        y: 128
+      key: FloatNode
+      version: 1
+    - id: 3
+      position:
+        x: 720
+        y: -32
+      key: AddNode
+      version: 1
+    - id: 4
+      position:
+        x: 1104
+        y: -176
+      key: LogNode
+      version: 1
+    - id: 1
+      position:
+        x: 448
+        y: -160
+      key: FloatNode
+      version: 1
+    - id: 827839580081225728
+      position:
+        x: 1072
+        y: 144
+      key: LogNode
+      version: 1
+    - id: 922788872985772032
+      position:
+        x: 448
+        y: -32
+      key: 
+      version: 0
+    - id: 922789716921679872
+      position:
+        x: 1024
+        y: -320
+      key: LogNode
+      version: 1
+    - id: 922794759951482880
+      position:
+        x: 704
+        y: -288
+      key: LogNode
+      version: 1
+    - id: 923057205740044288
+      position:
+        x: 1104
+        y: 0
+      key: 
+      version: 0
     connections:
-    - rid: 4580484562362827119
-    - rid: 4580484562362827120
-    - rid: 4580484562362827121
-    - rid: 4580484562362827122
-    - rid: 4580484562362827123
+    - rid: 4580484577923433315
+    - rid: 4580484577923433316
+    - rid: 4580484577923433317
+    - rid: 4580484577923433318
+    - rid: 4580484577923433319
+    - rid: 4580484577923433320
     variables:
     - id: dd47fa273d634dbe89ffe6b03afdbf11
       name: "\u8FD9\u662F\u5565\u5440\u8FD9\u662F"
@@ -54,101 +111,145 @@ MonoBehaviour:
   references:
     version: 2
     RefIds:
-    - rid: 4580484562362827111
+    - rid: 4580484577923433306
       type: {class: FloatNode, ns: , asm: Atom.GraphProcessor}
       data:
         id: 2
         position:
           x: 448
           y: 128
+        typeKey: FloatNode
+        schemaVersion: 1
+        pins: []
         num: 133.75
-    - rid: 4580484562362827112
+    - rid: 4580484577923433307
       type: {class: AddNode, ns: , asm: Atom.GraphProcessor}
       data:
         id: 3
         position:
           x: 720
           y: -32
+        typeKey: AddNode
+        schemaVersion: 1
+        pins: []
         inputA: 3.3
         inputB: 0
-    - rid: 4580484562362827113
+    - rid: 4580484577923433308
       type: {class: LogNode, ns: , asm: Atom.GraphProcessor}
       data:
         id: 4
         position:
-          x: 1072
-          y: -32
-    - rid: 4580484562362827114
+          x: 1104
+          y: -176
+        typeKey: LogNode
+        schemaVersion: 1
+        pins: []
+    - rid: 4580484577923433309
       type: {class: FloatNode, ns: , asm: Atom.GraphProcessor}
       data:
         id: 1
         position:
           x: 448
           y: -160
+        typeKey: FloatNode
+        schemaVersion: 1
+        pins: []
         num: 123157.95
-    - rid: 4580484562362827115
+    - rid: 4580484577923433310
       type: {class: LogNode, ns: , asm: Atom.GraphProcessor}
       data:
         id: 827839580081225728
         position:
           x: 1072
           y: 144
-    - rid: 4580484562362827116
+        typeKey: LogNode
+        schemaVersion: 1
+        pins: []
+    - rid: 4580484577923433311
       type: {class: GraphVariableNode, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
       data:
         id: 922788872985772032
         position:
           x: 448
           y: -32
+        typeKey: 
+        schemaVersion: 0
+        pins: []
         variableId: dd47fa273d634dbe89ffe6b03afdbf11
         write: 0
         kind: 0
-    - rid: 4580484562362827117
+    - rid: 4580484577923433312
       type: {class: LogNode, ns: , asm: Atom.GraphProcessor}
       data:
         id: 922789716921679872
         position:
-          x: 1056
-          y: -192
-    - rid: 4580484562362827118
+          x: 1024
+          y: -320
+        typeKey: LogNode
+        schemaVersion: 1
+        pins: []
+    - rid: 4580484577923433313
       type: {class: LogNode, ns: , asm: Atom.GraphProcessor}
       data:
         id: 922794759951482880
         position:
           x: 704
           y: -288
-    - rid: 4580484562362827119
+        typeKey: LogNode
+        schemaVersion: 1
+        pins: []
+    - rid: 4580484577923433314
+      type: {class: GraphVariableNode, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
+      data:
+        id: 923057205740044288
+        position:
+          x: 1104
+          y: 0
+        typeKey: 
+        schemaVersion: 0
+        pins: []
+        variableId: dd47fa273d634dbe89ffe6b03afdbf11
+        write: 1
+        kind: 0
+    - rid: 4580484577923433315
       type: {class: BaseConnection, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
       data:
         fromNode: 3
         fromPort: Flow-Out
         toNode: 4
         toPort: Flow-In
-    - rid: 4580484562362827120
+    - rid: 4580484577923433316
       type: {class: BaseConnection, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
       data:
         fromNode: 2
         fromPort: Flow-Out
         toNode: 3
         toPort: InputB
-    - rid: 4580484562362827121
+    - rid: 4580484577923433317
       type: {class: BaseConnection, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
       data:
         fromNode: 3
         fromPort: Flow-Out
         toNode: 827839580081225728
         toPort: Flow-In
-    - rid: 4580484562362827122
+    - rid: 4580484577923433318
       type: {class: BaseConnection, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
       data:
         fromNode: 922788872985772032
         fromPort: Value
         toNode: 3
         toPort: InputA
-    - rid: 4580484562362827123
+    - rid: 4580484577923433319
       type: {class: BaseConnection, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
       data:
         fromNode: 1
         fromPort: Flow-Out
         toNode: 922789716921679872
         toPort: Flow-In
+    - rid: 4580484577923433320
+      type: {class: BaseConnection, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
+      data:
+        fromNode: 3
+        fromPort: Flow-Out
+        toNode: 923057205740044288
+        toPort: Value

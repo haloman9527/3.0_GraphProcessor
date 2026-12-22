@@ -98,41 +98,32 @@ namespace Atom.GraphProcessor
             if (entry == null) { report.Error("UnknownNode", "目标类型未注册。", e.id); return; }
             if (registry.Find(old.ModelType) == null) { report.Error("UnknownNode", "原节点未注册。", e.id); return; }
             if (entry.ModelType == old.ModelType) throw new ArgumentException("请选择不同的节点类型。");
-            if (e.preparedNode == null)
-            {
-                var model = entry.Create();
-                model.id = id;
-                model.position = old.Position;
-                foreach (var parameter in registry.Find(old.ModelType).Parameters.Values)
-                {
-                    var dest = entry.Find(parameter.Name);
-                    if (dest?.ValueType == parameter.ValueType) dest.Set(model, GraphRuntimeUtil.CloneValue(parameter.Read(old.Model)));
-                }
-                e.preparedNode = graph.CreateProcessor(model);
-            }
-            var replacement = e.preparedNode;
+            var plan = GraphReplacementService.Analyze(old, registry, e.type, e.replacementPorts, e.replacementParameters);
+            if (plan.KeptLinks != plan.LinkCount && !e.confirmLoss)
+            { report.Error("MissingPort", "部分连线无法自动映射，请先确认映射。", e.id, plan.Ports.First(p => p.Value == null).Key); return; }
+            if (plan.HasLoss && e.replacementParameters != null && !e.confirmLoss)
+                throw new ArgumentException("参数映射发生变化，请重新确认。");
+            var replacement = e.preparedNode ??= plan.Sample;
             var links = graph.Connections.Where(c => c.FromNodeID == id || c.ToNodeID == id).ToArray();
-            foreach (var port in old.Ports.Values)
-            {
-                if (port.Connections.Count == 0) continue;
-                if (!replacement.Ports.TryGetValue(port.Name, out var match) || match.Direction.IsInput() != port.Direction.IsInput())
-                { report.Error("MissingPort", "目标节点缺少同名同向端口。", e.id, port.Name); return; }
-                if (match.Capacity == BasePort.Capacity.Single && port.Connections.Count > 1)
-                { report.Error("CapacityConflict", "目标端口容量不足。", e.id, port.Name); return; }
-            }
-            foreach (var link in links)
-            {
-                var from = link.FromNodeID == id ? replacement.Ports[link.FromPortName] : link.FromPort;
-                var to = link.ToNodeID == id ? replacement.Ports[link.ToPortName] : link.ToPort;
-                if (!BaseGraphProcessor.ArePortsCompatible(from, to))
-                { report.Error("InvalidConnection", "目标端口类型不兼容。", e.id, link.FromNodeID == id ? from.Name : to.Name); return; }
-            }
+            string From(BaseConnectionProcessor edge) => edge.FromNodeID == id ? plan.Ports[edge.FromPortName] : edge.FromPortName;
+            string To(BaseConnectionProcessor edge) => edge.ToNodeID == id ? plan.Ports[edge.ToPortName] : edge.ToPortName;
+            // 先删除明确放弃的边，确保剩余边的恢复索引不包含空位。
+            foreach (var link in links) if (From(link) == null || To(link) == null) Disconnect(link);
+            links = links.Where(c => c.Owner == graph).ToArray();
             var index = old.Index;
             graph.Groups.NodeGroupMap.TryGetValue(id, out var group);
             var member = group?.Model.nodes.IndexOf(id) ?? -1;
             // 记录断开时的索引，按逆序插回，保留边模型、分组和遍历顺序。
             var removed = new Stack<Action>();
-            foreach (var link in links) removed.Push(Detach(link));
+            foreach (var link in links)
+            {
+                string beforeFrom = link.FromPortName, beforeTo = link.ToPortName;
+                string afterFrom = From(link), afterTo = To(link);
+                removed.Push(Detach(link));
+                Record(() => { link.Model.fromPort = beforeFrom; link.Model.toPort = beforeTo; });
+                link.Model.fromPort = afterFrom;
+                link.Model.toPort = afterTo;
+            }
             Record(() =>
             {
                 if (graph.Nodes.TryGetValue(id, out var active) && active == replacement) graph.RemoveNode(replacement);

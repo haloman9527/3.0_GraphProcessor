@@ -136,4 +136,8 @@
 .gp-value-node #node-border > #contents > #top > #input { align-items: flex-start; }
 .bp-card.gp-value-node { min-width: 196px; width: auto; max-width: none; }
 .bp-card.gp-value-node #node-border { min-width: 196px; width: auto; }
+.bp-card.gp-dynamic-ports { min-width: 225px; width: auto; max-width: none; }
+.bp-card.gp-dynamic-ports #node-border { min-width: 225px; width: auto; }
+.bp-card.gp-dynamic-ports #node-border > #contents > #top > #input { margin-right: 12px; align-items: flex-start; }
+.bp-card.gp-dynamic-ports #node-border > #contents > #top > #output,
 .bp-card.gp-value-node #node-border > #contents > #top > #output { position: relative; flex-grow: 1; align-items: flex-end; }

@@ -31,8 +31,15 @@ public class FlowGraph : BaseGraph
 }
 
 [ViewModel(typeof(FlowGraph))]
-public class FlowGraphProcessor : BaseGraphProcessor
+public class FlowGraphProcessor : BaseGraphProcessor, IGraphProfile
 {
+    internal static GraphNodeRegistry Definitions { get; } = new GraphNodeRegistry()
+        .Register<BTStartNodeDefinition>()
+        .Register<BTMotionNodeDefinition>();
+    public GraphNodeRegistry Registry => Definitions;
+    public string Kind => "flow";
+    public GraphReport Validate(bool includeTopology) => GraphWorkflow.Inspect(this, includeTopology);
+
     private BTStartNodeProcessor StartNode { get; }
     private readonly List<BTBaseNodeProcessor> m_Pending = new List<BTBaseNodeProcessor>();
     private bool m_Dispatching;

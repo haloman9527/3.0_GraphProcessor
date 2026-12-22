@@ -14,7 +14,6 @@
  */
 #endregion
 
-using System.Collections.Generic;
 using Atom;
 using Atom.GraphProcessor;
 
@@ -22,17 +21,16 @@ using Atom.GraphProcessor;
 public class SubNode : BaseNode
 {
     public float inputA, inputB;
-    public List<string> ports = new List<string>();
 }
 
 public sealed class SubNodeDefinition : NodeDefinition<SubNode>
 {
     protected override void Define(NodeBuilder<SubNode> node)
     {
-        node.Menu("Sub").Category("纯函数").Color(.21f, .64f, .44f)
-            .Icon("minus").Tooltip("减法节点").Keywords("-", "减法", "subtract", "jf", "jianfa", "math", "数学")
-            .Input("InputA", n => n.inputA, "A")
-            .Input("InputB", n => n.inputB, "B")
+        node.Key(nameof(SubNode)).Menu("Sub").Category("纯函数").Color(.21f, .64f, .44f)
+            .Icon("minus").Tooltip("计算 A 减去 B 的差。未接线时使用对应输入框的默认值。").Keywords("-", "减法", "subtract", "jf", "jianfa", "math", "数学")
+            .Input("InputA", n => n.inputA, "A", configure: p => p.Tooltip("被减数，接线后使用上游值"))
+            .Input("InputB", n => n.inputB, "B", configure: p => p.Tooltip("减数，接线后使用上游值"))
             .Output<float>(ConstValues.FLOW_OUT_PORT_NAME, "Result", cache: true);
     }
 }

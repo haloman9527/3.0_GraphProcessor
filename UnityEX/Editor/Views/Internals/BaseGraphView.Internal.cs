@@ -120,6 +120,12 @@ namespace Atom.GraphProcessor.Editors
             {
                 if (evt.oldRect.size != evt.newRect.size) PositionMiniMap();
             });
+            // 键盘事件不提供可靠的鼠标坐标，记录面板坐标以免重复应用画布缩放和平移。
+            RegisterCallback<PointerMoveEvent>(evt => menuPointer = evt.position, TrickleDown.TrickleDown);
+            RegisterCallback<PointerDownEvent>(evt => menuPointer = evt.position, TrickleDown.TrickleDown);
+            RegisterCallback<PointerEnterEvent>(evt => { if (evt.target == this) menuPointer = evt.position; });
+            RegisterCallback<PointerLeaveEvent>(evt => { if (evt.target == this) menuPointer = null; });
+            RegisterCallback<DetachFromPanelEvent>(_ => menuPointer = null);
             this.RegisterCallback<ClickEvent>(OnCanvasClick);
         }
 
@@ -638,9 +644,12 @@ namespace Atom.GraphProcessor.Editors
             return menuProvider;
         }
 
+        private Vector2? menuPointer;
+
         public void OpenNodeMenu()
         {
-            OpenNodeMenuAt(worldBound.center);
+            var point = menuPointer;
+            OpenNodeMenuAt(point.HasValue && worldBound.Contains(point.Value) ? point.Value : worldBound.center);
         }
 
         private void OpenNodeMenuAt(Vector2 panelPosition)

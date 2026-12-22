@@ -124,8 +124,23 @@ namespace Atom.GraphProcessor.Editors
         
         public void Init()
         {
-            // 初始化
             base.SetPosition(new Rect(ViewModel.Position.ToVector2(), GetPosition().size));
+            BuildVisuals(false);
+            ViewModel.PropertyChanged += OnViewModelChanged;
+            ViewModel.onPortAdded += OnPortAdded;
+            ViewModel.onPortRemoved += OnPortRemoved;
+            DoInit();
+        }
+
+        // 目录样本只复用节点外观，不执行业务视图初始化，也不订阅图的变更。
+        internal void BuildPreview(BaseNodeProcessor sample, BaseGraphView graph)
+        {
+            SetUp(sample, graph);
+            BuildVisuals(true);
+        }
+
+        private void BuildVisuals(bool preview)
+        {
             this.title = ViewModel.Title;
             this.tooltip = ViewModel.Tooltip;
 
@@ -133,11 +148,14 @@ namespace Atom.GraphProcessor.Editors
             RefreshTitleColor();
             if (ViewModel.Ports.Values.Any(p => p.ValueMode == PortValueMode.OutputComputed || p.ValueMode == PortValueMode.OutputConstant))
                 AddToClassList("gp-value-node");
-            InstallBlueprintHeader();
+            InstallBlueprintHeader(preview);
+            // 动态端口的两列都参与尺寸计算，避免输出列覆盖输入控件或底部按钮。
+            if (ViewModel.Definition?.Ports.Any(t => t.Repeatable || t.Condition != null || t.TypeGroup != null) == true)
+                AddToClassList("gp-dynamic-ports");
             if (ViewModel.Definition != null)
                 foreach (var template in ViewModel.Definition.Ports.Where(t => t.Repeatable))
                 {
-                    var add = new Button(() => Owner.Context.Do(new GraphEditCommand(Owner.ViewModel,
+                    var add = new Button(preview ? null : () => Owner.Context.Do(new GraphEditCommand(Owner.ViewModel,
                         new[] { GraphEdit.AddPin(ViewModel, template.Id) })))
                     { name = "AddPin-" + template.Id, text = "＋ 添加" + template.Label + (template.Direction.IsInput() ? "输入" : "输出") };
                     add.AddToClassList("gp-pin-add");
@@ -156,19 +174,13 @@ namespace Atom.GraphProcessor.Editors
 
             foreach (var portView in portViews.Values)
             {
-                portView.Init();
+                portView.Init(preview);
             }
 
             RefreshPorts();
             RefreshPortContainer();
             RefreshControls();
             RefreshContentsHorizontalDivider();
-            
-            ViewModel.PropertyChanged += OnViewModelChanged;
-            ViewModel.onPortAdded += OnPortAdded;
-            ViewModel.onPortRemoved += OnPortRemoved;
-            
-            this.DoInit();
         }
 
         public void UnInit()
@@ -250,7 +262,7 @@ namespace Atom.GraphProcessor.Editors
             nodeLabel.style.color = Color.white;
         }
 
-        private void InstallBlueprintHeader()
+        private void InstallBlueprintHeader(bool preview)
         {
             var shade = new VisualElement { pickingMode = PickingMode.Ignore };
             shade.StretchToParentSize();
@@ -315,7 +327,7 @@ namespace Atom.GraphProcessor.Editors
                     divider.AddToClassList("bp-flow-line");
                     nodeBorder.Add(divider);
                 }
-                if (header.IconName == "curve") controls.Add(BlueprintCurve.Create(ViewModel, Owner.Context));
+                if (header.IconName == "curve") controls.Add(BlueprintCurve.Create(ViewModel, Owner.Context, preview));
                 nodeIcon.style.display = DisplayStyle.Flex;
             }
         }

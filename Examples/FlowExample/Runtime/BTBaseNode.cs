@@ -1,23 +1,17 @@
 ﻿using Atom.GraphProcessor;
 using Atom;
-using Sirenix.OdinInspector;
 using System;
 
 [Serializable]
 public abstract class BTBaseNode : BaseNode
 {
-    [LabelText("节点注释")]
-    public string comment;
+    public string comment = string.Empty;
 }
 
 [ViewModel(typeof(BTBaseNode))]
 public abstract class BTBaseNodeProcessor : BaseNodeProcessor
 {
-    public BTBaseNodeProcessor(BaseNode model) : base(model)
-    {
-        AddPort(new BlueprintPort(ConstValues.FLOW_IN_PORT_NAME, BasePort.Direction.Left, BasePort.Capacity.Multi, typeof(object), execution: true));
-        AddPort(new BlueprintPort(ConstValues.FLOW_OUT_PORT_NAME, BasePort.Direction.Right, BasePort.Capacity.Multi, typeof(object), execution: true));
-    }
+    protected BTBaseNodeProcessor(BaseNode model) : base(model, FlowGraphProcessor.Definitions.Find(model.GetType())) { }
 
     protected abstract void Execute();
 

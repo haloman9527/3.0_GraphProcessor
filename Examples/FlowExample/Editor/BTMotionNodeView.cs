@@ -1,37 +1,7 @@
-﻿#if UNITY_EDITOR
+#if UNITY_EDITOR
 using Atom.GraphProcessor.Editors;
-using Atom.UnityEditors;
-using Sirenix.OdinInspector.Editor;
-using UnityEditor;
-using UnityEngine;
-using UnityEngine.UIElements;
 
+// 统一由图内检查器绘制注册参数，避免额外的 IMGUI 控件绕过编辑会话。
 [CustomView(typeof(BTMotionNode))]
-public class BTMotionNodeView : BaseNodeView
-{
-    private PropertyTree editor;
-
-    public BTMotionNodeView()
-    {
-        controls.Add(new IMGUIContainer(DrawEditor));
-    }
-    
-    protected override void DoInit()
-    {
-        
-    }
-
-    private void DrawEditor()
-    {
-        if (editor == null)
-            editor = PropertyTree.Create(this.ViewModel.Model);
-
-        editor.BeginDraw(false);
-        foreach (var child in editor.RootProperty.Children)
-        {
-            child.Draw();
-        }
-        editor.EndDraw();
-    }
-}
+public class BTMotionNodeView : BaseNodeView { }
 #endif

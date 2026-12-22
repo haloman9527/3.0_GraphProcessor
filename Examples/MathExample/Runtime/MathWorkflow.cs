@@ -22,14 +22,10 @@ public sealed class MathRun
 public static class MathWorkflow
 {
     public static GraphNodeRegistry Registry { get; } = new GraphNodeRegistry()
-        .Define<FloatNode>(node => node.Menu("Float").Tooltip("浮点数节点").Category("常量")
-            .Icon("number").Color(.88f, .56f, .21f).Keywords("浮点数", "fds", "常量", "数值")
-            .ConstantOutput(n => n.num, label: "Value", parameter: "value", parameterLabel: "数值",
-                configure: p => p.Step(.05).Tooltip("左右拖动调值，Shift 加速，Esc 取消")))
+        .Register<FloatNodeDefinition>()
         .Register<AddNodeDefinition>()
         .Register<SubNodeDefinition>()
-        .Define<LogNode>(node => node.Menu("Log").Category("输出").Icon("log")
-            .Keywords("调试", "输出", "日志", "rz", "debug").RequiredInput<object>(ConstValues.FLOW_IN_PORT_NAME));
+        .Register<LogNodeDefinition>();
 
     public static string ResultPort(Type model) => model == typeof(LogNode) ? ConstValues.FLOW_IN_PORT_NAME : null;
 

@@ -84,7 +84,9 @@ namespace Atom.GraphProcessor.Editors
             GraphView = graphView;
         }
 
-        public void Init()
+        public void Init() => Init(false);
+
+        internal void Init(bool preview)
         {
             this.portName = ViewModel.Name;
             if (ViewModel.DisplayName != null) PortLabel.text = ViewModel.DisplayName;
@@ -93,21 +95,25 @@ namespace Atom.GraphProcessor.Editors
             if (ViewModel.HideLabel)
                 this.PortLabel.AddToClassList("hidden");
 
-            this.RegisterCallback<MouseDownEvent>(OnMouseDown);
-            this.RegisterCallback<MouseUpEvent>(OnMouseUp);
-            this.RegisterCallback<MouseCaptureOutEvent>(OnMouseCaptureOut);
-
-            ViewModel.PropertyChanged += OnViewModelChanged;
-            InitBlueprint();
+            if (!preview)
+            {
+                RegisterCallback<MouseDownEvent>(OnMouseDown);
+                RegisterCallback<MouseUpEvent>(OnMouseUp);
+                RegisterCallback<MouseCaptureOutEvent>(OnMouseCaptureOut);
+                ViewModel.PropertyChanged += OnViewModelChanged;
+                ViewModel.OnConnectionChanged += RefreshDefault;
+                RegisterCallback<MouseDownEvent>(OnAltClick, TrickleDown.TrickleDown);
+            }
+            InitBlueprint(preview);
             if (ViewModel.IsVariablePin)
             {
-                var remove = new Button(() => GraphView.Context.Do(new GraphEditCommand(GraphView.ViewModel,
+                var remove = new Button(preview ? null : () => GraphView.Context.Do(new GraphEditCommand(GraphView.ViewModel,
                     new[] { GraphEdit.RemovePin(ViewModel) }))) { name = "RemovePin-" + ViewModel.Name, text = "−", tooltip = "移除此端口及连线，可撤销" };
                 remove.AddToClassList("gp-pin-remove");
                 Add(remove);
             }
             RefreshDynamic();
-            this.DoInit();
+            if (!preview) DoInit();
         }
 
         public void UnInit()
@@ -134,7 +140,7 @@ namespace Atom.GraphProcessor.Editors
         private Action readDefault;
         private long watchedNode;
 
-        private void InitBlueprint()
+        private void InitBlueprint(bool preview)
         {
             var port = ViewModel;
             bool execution = port.IsExecution;
@@ -146,7 +152,6 @@ namespace Atom.GraphProcessor.Editors
                 // 图标独立于 GraphView 的连接器重绘，命中区域仍由连接器负责。
                 CapIcon.AddToClassList("gp-exec-arrow");
             }
-            RegisterCallback<MouseDownEvent>(OnAltClick, TrickleDown.TrickleDown);
             if (orientation == Orientation.Horizontal)
             {
                 CapIconBG.pickingMode = PickingMode.Ignore;
@@ -155,32 +160,42 @@ namespace Atom.GraphProcessor.Editors
                 RegisterCallback<GeometryChangedEvent>(_ => AlignConnector());
                 RegisterCallback<CustomStyleResolvedEvent>(_ => RefreshDefault());
             }
-            ViewModel.OnConnectionChanged += RefreshDefault;
             if (port.ValueMode == PortValueMode.OutputComputed)
             {
                 var result = new Label { name = "Preview-" + port.Name };
                 result.AddToClassList("gp-result");
                 Add(result);
-                readDefault = () => GraphView.Context.Preview(port, result);
-                GraphView.Context.Watch(watchedNode = port.Owner.ID, RefreshValue);
-                readDefault();
+                if (preview) result.text = "—";
+                else
+                {
+                    readDefault = () => GraphView.Context.Preview(port, result);
+                    GraphView.Context.Watch(watchedNode = port.Owner.ID, RefreshValue);
+                    readDefault();
+                }
             }
             if (port.ParameterName != null)
             {
                 var node = port.Owner;
-                var p = port.BoundParameter;
+                var p = preview ? GraphView.Context.ResolveDefinition(node)?.Find(port.ParameterName) : port.BoundParameter;
                 if (p == null || p.ValueType != port.PortType)
-                    throw new ArgumentException($"{node.Title}.{port.Name} 默认值绑定无效。");
-                defaultField = PortFieldFactory.Create(GraphView.Context, node, p, port, true, out readDefault);
+                {
+                    if (!preview) throw new ArgumentException($"{node.Title}.{port.Name} 默认值绑定无效。");
+                    var warning = new Label(p == null ? "未绑定" : "类型不符") { name = "InvalidDefault" };
+                    warning.style.color = BlueprintArt.ColorOf("#ffc76b");
+                    Add(warning);
+                    RefreshDefault();
+                    return;
+                }
+                defaultField = PortFieldFactory.BuildField(GraphView.Context, node, p, port, true, out readDefault, null, preview);
                 if (defaultField is Atom.UIElements.IScrubbableVectorField vector)
                 {
                     defaultField.style.width = 72 * vector.Components.Count;
                     this.node?.AddToClassList("gp-value-node");
                 }
                 Add(defaultField);
-                GraphView.Context.Watch(watchedNode = port.Owner.ID, RefreshValue);
+                if (!preview) GraphView.Context.Watch(watchedNode = port.Owner.ID, RefreshValue);
             }
-            if (port.ValueMode == PortValueMode.InputDefault)
+            if (!preview && port.ValueMode == PortValueMode.InputDefault)
             {
                 sourceButton = new Button { tooltip = "单击定位来源，双击选中" };
                 GraphView.Context.graphWindow.SelectionTools.BindNodeLink(sourceButton,

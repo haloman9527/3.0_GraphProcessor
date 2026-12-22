@@ -13,12 +13,16 @@ namespace Atom.GraphProcessor.Editors
     {
         internal static VisualElement Create(GraphViewContext context, BaseNodeProcessor node, Parameter parameter,
             PortProcessor port, bool inline, out Action refresh, Action<PropertyDraft> track = null)
+            => BuildField(context, node, parameter, port, inline, out refresh, track, false);
+
+        internal static VisualElement BuildField(GraphViewContext context, BaseNodeProcessor node, Parameter parameter,
+            PortProcessor port, bool inline, out Action refresh, Action<PropertyDraft> track, bool preview)
         {
             var type = parameter.ValueType;
             var options = parameter.Editor;
             var choices = (port as BlueprintPort)?.Choices ?? (context.Session.Graph as IBlueprintDocument)?.Options(parameter.Name);
             bool Connected() => port?.ValueMode == PortValueMode.InputDefault && port.Connections.Count > 0;
-            bool Editable() => !Connected() && options.IsEnabled(node.Model) && options.IsVisible(node.Model);
+            bool Editable() => !preview && !Connected() && options.IsEnabled(node.Model) && options.IsVisible(node.Model);
             var binding = new PropertyEditorRegistry.Binding
             {
                 CreateDraft = () =>
@@ -69,7 +73,7 @@ namespace Atom.GraphProcessor.Editors
                 result.RegisterCallback<MouseDownEvent>(e => e.StopPropagation());
                 result.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
             }
-            BindScrubber(result, context.Session, parameter.Name, () => context.Session.BeginParameterEdit(node, parameter.Name),
+            if (!preview) BindScrubber(result, context.Session, parameter.Name, () => context.Session.BeginParameterEdit(node, parameter.Name),
                 binding, Editable, message => context.graphWindow?.ShowNotification(new GUIContent(message)));
             refresh = () =>
             {

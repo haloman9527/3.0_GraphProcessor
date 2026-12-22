@@ -63,7 +63,7 @@ namespace Atom.GraphProcessor.Examples
     {
         protected override void Define(NodeBuilder<ComplexPropertyDemoNode> node)
         {
-            node.Key("complex-properties-demo").Menu("测试/复杂属性绘制测试")
+            node.Key("complex-properties-demo").Menu("测试/复杂属性绘制测试").Category("测试")
                 .Icon("config").Color(.36f, .48f, .83f)
                 .Keywords("复杂类型", "嵌套", "结构体", "列表", "数组", "多态", "曲线", "List", "Array", "Odin")
                 .Tooltip("选中节点后在右侧检查器展开各组，测试编辑、撤销和保存。")

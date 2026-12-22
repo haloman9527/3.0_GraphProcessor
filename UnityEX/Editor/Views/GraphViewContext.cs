@@ -14,6 +14,10 @@ namespace Atom.GraphProcessor.Editors
         private bool disposed;
         private GraphEvaluationContext preview;
 
+        // 临时样本没有所属图，使用当前窗口的注册表补全参数定义。
+        internal GraphNodeRegistry.Definition ResolveDefinition(BaseNodeProcessor node) =>
+            node.Definition ?? ((node.Owner ?? Session.Graph) as IGraphProfile)?.Registry?.Find(node.ModelType);
+
         // 按节点分发，避免每个端口都监听会话的全局通知。
         private readonly Dictionary<long, Action<GraphChangeSet>> listeners = new Dictionary<long, Action<GraphChangeSet>>();
         internal void Watch(long id, Action<GraphChangeSet> callback)

@@ -135,6 +135,10 @@ namespace Atom.GraphProcessor
         public NodeBuilder<TNode> Output<T>(string id, string label = null, bool cache = false)
             => Port(id, label, typeof(T), Direction.Right, Capacity.Multi, PortValueMode.OutputComputed, cache: cache);
 
+        // 结构或事件携带的数据由宿主传递，无需求值器计算输出。
+        public NodeBuilder<TNode> DataOutput<T>(string id, Capacity capacity = Capacity.Multi)
+            => Port(id, id, typeof(T), Direction.Right, capacity, PortValueMode.None);
+
         public NodeBuilder<TNode> RequiredInput<T>(string id, Capacity capacity = Capacity.Single)
             => Port(id, id, typeof(T), Direction.Left, capacity, PortValueMode.None);
         public NodeBuilder<TNode> ExecutionInput(string id, Capacity capacity = Capacity.Single)

@@ -11,7 +11,7 @@ namespace Atom.GraphProcessor.Editors
     {
         private readonly Edge edge;
         private readonly System.Action<MeshGenerationContext> drawStandard;
-        private bool UseCurve => (edge?.output ?? edge?.input) is BasePortView port && (port.ViewModel is BlueprintPort || port.ViewModel != null && port.ViewModel.ValueMode != PortValueMode.None) &&
+        private bool UseCurve => (edge?.output ?? edge?.input) is BasePortView port && (port.ViewModel is BlueprintPort || port.ViewModel?.Owner?.Header != null || port.ViewModel != null && port.ViewModel.ValueMode != PortValueMode.None) &&
             (edge.input == null || edge.output == null || edge.input.node != edge.output.node);
 
         public BlueprintWire(Edge owner) : base(owner)

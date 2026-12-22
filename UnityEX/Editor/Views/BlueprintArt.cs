@@ -22,7 +22,7 @@ namespace Atom.GraphProcessor.Editors
         internal static void Icon(Image image, string key, int size, string tint = "#c5cbd5")
         {
             if (!atlas) atlas = Resources.Load<Texture2D>("GraphProcessor/Textures/BlueprintIcons");
-            int index = Array.IndexOf(Keys, key);
+            int index = Array.IndexOf(Keys, key == "log" ? "layers" : key);
             if (index < 0) index = 3;
             image.image = atlas;
             image.uv = new Rect(index % 8 / 8f, (3 - index / 8) / 4f, 1f / 8, .25f);

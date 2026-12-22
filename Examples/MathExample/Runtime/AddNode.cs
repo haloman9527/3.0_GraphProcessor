@@ -26,10 +26,10 @@ public sealed class AddNodeDefinition : NodeDefinition<AddNode>
 {
     protected override void Define(NodeBuilder<AddNode> node)
     {
-        node.Menu("Add").Category("纯函数").Color(.21f, .64f, .44f)
-            .Icon("plus").Tooltip("加法节点").Keywords("+", "加法", "求和", "jf", "jiafa", "math", "数学")
-            .Input("InputA", n => n.inputA, "A")
-            .Input("InputB", n => n.inputB, "B")
+        node.Key(nameof(AddNode)).Menu("Add").Category("纯函数").Color(.21f, .64f, .44f)
+            .Icon("plus").Tooltip("计算 A 与 B 的和。未接线时使用对应输入框的默认值。").Keywords("+", "加法", "求和", "jf", "jiafa", "math", "数学")
+            .Input("InputA", n => n.inputA, "A", configure: p => p.Tooltip("第一个加数，接线后使用上游值"))
+            .Input("InputB", n => n.inputB, "B", configure: p => p.Tooltip("第二个加数，接线后使用上游值"))
             .Output<float>(ConstValues.FLOW_OUT_PORT_NAME, "Result", cache: true);
     }
 }

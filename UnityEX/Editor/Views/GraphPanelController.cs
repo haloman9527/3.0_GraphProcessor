@@ -255,6 +255,7 @@ namespace Atom.GraphProcessor.Editors
             Show(inspectorView, right || inspect);
             Show(blackboardFoldout, !left && showBlackboard);
             Show(itemLibraryBody, !left && library);
+            if (focused || left || !library) window.Library?.HideLibraryPreview();
             Show(inspectorPage, !right && inspect);
             variablesTab.EnableInClassList("current", !left && showBlackboard);
             libraryTab.EnableInClassList("current", !left && library);

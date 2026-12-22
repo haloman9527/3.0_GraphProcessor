@@ -127,8 +127,6 @@
 #GraphStatus { height: 28px; background-color: #22262b; padding: 0 15px; border-top-width: 1px; border-top-color: #101216; }
 #GraphStatus #Diagnostics { background-color: transparent; color: #a1e5be; padding: 0; margin: 0; font-size: 11px; }
 #GraphStatus #Diagnostics.gp-warning { color: #ffc76b; }
-#GraphStatus #GraphHint { -unity-text-align: middle-right; color: #b7c6d9; margin-right: 10px; }
-#GraphStatus #GraphMode { flex-grow: 0; color: #aab4c0; }
 #NodeOutline { position: absolute; top: 70px; left: 16px; width: 255px; max-width: 96%; max-height: 88%; border-radius: 9px; border-width: 1px; border-color: #464c56; background-color: #24272d; overflow: hidden; }
 #NodeOutline.bp-docked { position: relative; top: 0; left: 0; width: auto; max-width: 100%; max-height: 100%; flex-grow: 1; flex-basis: 0; min-height: 0; border-radius: 0; border-width: 0; }
 #NodeOutline.bp-docked #OutlineHeader { display: none; }
@@ -153,8 +151,7 @@
 #CanvasZoom #ExitFocus { height: 30px; }
 .bp-related { justify-content: flex-start; height: 33px; padding: 0 6px; margin: 0; }
 .bp-related .bp-kind { font-size: 11px; color: #9ca7b7; }
-.bp-narrow #GraphMode, .bp-narrow #GraphStatus .bp-separator,
-.bp-compact #Breadcrumbs, .bp-compact #GraphHint, .bp-compact #FocusGraph Label,
+.bp-compact #Breadcrumbs, .bp-compact #FocusGraph Label,
 .bp-small #OutlineToggle Label, .bp-small #GraphToolbar .bp-separator, .bp-short #SpaceKey, .bp-tiny .bp-overlay { display: none; }
 .bp-narrow #InspectorView { width: 272px; }
 .bp-compact #LibraryToggle Label, .bp-compact #BlackboardToggle Label { display: none; }
@@ -250,6 +247,18 @@
 #VariableHint { padding: 14px; font-size: 12px; }
 #VariableStats { border-top-width: 1px; border-top-color: #17191c; height: 31px; }
 
+#LibraryHoverPreview {
+    position: absolute;
+    background-color: #262a31;
+    border-color: #505965;
+    border-width: 1px;
+    border-radius: 8px;
+    overflow: hidden;
+}
+#LibraryPreviewHeader { padding: 11px 13px; max-height: 38%; overflow: hidden; }
+#LibraryPreviewTitle { color: #9aceff; -unity-font-style: bold; margin: 0 0 5px 0; overflow: hidden; text-overflow: ellipsis; }
+#LibraryPreviewDescription { color: #e4e7ed; font-size: 12px; margin: 0; white-space: normal; }
+#LibraryPreviewStage { height: 160px; background-color: #191c21; border-top-width: 1px; border-top-color: #373e49; overflow: hidden; align-items: center; justify-content: center; }
 #ItemLibrarySearch, #NodePopupSearch { align-items: center; background-color: #191d23; border-color: #444a54; border-width: 1px; border-radius: 5px; padding-left: 6px; }
 #ItemLibrarySearch .unity-base-field__input, #NodePopupSearch .unity-base-field__input { height: 25px; background-color: transparent; border-width: 0; color: #e4e7ed; padding-left: 5px; }
 #NodeLibraryList .unity-collection-view__item:hover, #NodePopupResults .unity-collection-view__item:hover { background-color: #303740; }

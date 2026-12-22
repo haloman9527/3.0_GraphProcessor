@@ -6,12 +6,23 @@ namespace Atom.GraphProcessor
     [Serializable]
     public sealed class RelationGraph : BaseGraph { }
 
-    [Serializable, NodeMenu("关系/条目"), NodeTitle("条目")]
+    [Serializable]
     public sealed class RelationNode : BaseNode
     {
         public string label = "条目";
         public bool enabled = true;
         public int priority;
+    }
+
+    public sealed class RelationNodeDefinition : NodeDefinition<RelationNode>
+    {
+        protected override void Define(NodeBuilder<RelationNode> node) => node.Key("item")
+            .Menu("关系/条目").Category("关系").Icon("graph").Color(.25f, .57f, .73f)
+            .Keywords("条目", "关系", "item", "relation", "引用")
+            .Tooltip("表示一个关系条目，允许多个来源和去向，也可以独立存在或形成环路。")
+            .RequiredInput<object>("in", BasePort.Capacity.Multi).DataOutput<object>("out")
+            .Property(n => n.label, label: "名称").Property(n => n.enabled, label: "启用")
+            .Property(n => n.priority, label: "优先级");
     }
 
     [ViewModel(typeof(RelationNode))]
@@ -22,23 +33,17 @@ namespace Atom.GraphProcessor
             if (name == "label") Title = ((RelationNode)Model).label;
         }
 
-        public RelationNodeProcessor(RelationNode node) : base(node)
+        public RelationNodeProcessor(RelationNode node) : base(node, RelationGraphProcessor.NodesRegistry.Find(typeof(RelationNode)))
         {
             Title = node.label;
-            AddPort(new PortProcessor("in", BasePort.Direction.Left, BasePort.Capacity.Multi));
-            AddPort(new PortProcessor("out", BasePort.Direction.Right, BasePort.Capacity.Multi));
         }
-
     }
 
     [ViewModel(typeof(RelationGraph))]
     public sealed class RelationGraphProcessor : BaseGraphProcessor, IGraphProfile, IGraphExporter, IGraphVariablePolicy
     {
         public static GraphNodeRegistry NodesRegistry { get; } = new GraphNodeRegistry()
-            .Register<RelationNode>("item",
-                GraphNodeRegistry.Parameter.Bind<RelationNode,string>("label", "名称", n => n.label, (n,v) => n.label = v),
-                GraphNodeRegistry.Parameter.Bind<RelationNode,bool>("enabled", "启用", n => n.enabled, (n,v) => n.enabled = v),
-                GraphNodeRegistry.Parameter.Bind<RelationNode,int>("priority", "优先级", n => n.priority, (n,v) => n.priority = v));
+            .Register<RelationNodeDefinition>();
         public RelationGraphProcessor(RelationGraph model) : base(model) { }
         public bool SupportsVariables => false;
         public bool SupportsVariableWrites => false;

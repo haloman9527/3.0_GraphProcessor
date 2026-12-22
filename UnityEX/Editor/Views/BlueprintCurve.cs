@@ -6,14 +6,17 @@ namespace Atom.GraphProcessor.Editors
 {
     internal static class BlueprintCurve
     {
-        internal static VisualElement Create(BaseNodeProcessor node, GraphViewContext context)
+        internal static VisualElement Create(BaseNodeProcessor node, GraphViewContext context, bool preview = false)
         {
-            var field = (context.Session.Graph as IGraphProfile)?.Registry.Find(node.ModelType)?.Find("curve");
+            var field = context.ResolveDefinition(node)?.Find("curve");
             var chart = new VisualElement { name = "CurvePreview", pickingMode = PickingMode.Ignore };
             chart.AddToClassList("bp-curve");
             void Repaint(GraphChangeSet change) { if (change.HasDirectChange(node.ID)) chart.MarkDirtyRepaint(); }
-            chart.RegisterCallback<AttachToPanelEvent>(_ => context.Watch(node.ID, Repaint));
-            chart.RegisterCallback<DetachFromPanelEvent>(_ => context.Unwatch(node.ID, Repaint));
+            if (!preview)
+            {
+                chart.RegisterCallback<AttachToPanelEvent>(_ => context.Watch(node.ID, Repaint));
+                chart.RegisterCallback<DetachFromPanelEvent>(_ => context.Unwatch(node.ID, Repaint));
+            }
             chart.generateVisualContent += ctx =>
             {
                 var p = ctx.painter2D;

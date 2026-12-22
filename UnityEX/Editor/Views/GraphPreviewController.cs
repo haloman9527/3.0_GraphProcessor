@@ -33,34 +33,11 @@ namespace Atom.GraphProcessor.Editors
             if (!(window.GraphProcessor is IGraphProfile profile) || !(evt.target is VisualElement target)) return;
             var node = (target as BaseNodeView ?? target.GetFirstAncestorOfType<BaseNodeView>())?.ViewModel;
             var edge = (target as BaseConnectionView ?? target.GetFirstAncestorOfType<BaseConnectionView>())?.ViewModel;
-            if (node != null)
-            {
-                foreach (var entry in profile.Registry.Entries)
-                    if (entry.ModelType != typeof(GraphVariableNode) && entry.ModelType != node.ModelType)
-                        evt.menu.AppendAction("替换节点/" + entry.Key, _ => PreviewEdit("替换节点", new GraphEdit
-                            { op = "replace", id = GraphWorkflow.Id(node.ID), type = entry.Key }));
-            }
-            if (edge == null || edge.Model.GetType() != typeof(BaseConnection)) return;
-            bool matched = false;
-            foreach (var entry in profile.Registry.Entries)
-            {
-                if (entry.ModelType == typeof(GraphVariableNode)) continue;
-                var candidate = window.GraphView.CreateTemporaryNode(entry.ModelType);
-                if (candidate == null) continue;
-                foreach (var input in candidate.Ports.Values.Where(p => BaseGraphProcessor.ArePortsCompatible(edge.FromPort, p)))
-                foreach (var output in candidate.Ports.Values.Where(p => BaseGraphProcessor.ArePortsCompatible(p, edge.ToPort)))
-                {
-                    matched = true;
-                    var edit = GraphEdit.Unlink(edge);
-                    edit.op = "insert";
-                    edit.type = entry.Key;
-                    edit.id = GraphWorkflow.Id(candidate.ID);
-                    edit.input = input.Name;
-                    edit.output = output.Name;
-                    evt.menu.AppendAction($"在线上插入/{entry.Key}   {input.Name} → {output.Name}", _ => PreviewEdit("在线上插入", edit));
-                }
-            }
-            if (!matched) evt.menu.AppendAction("无兼容节点可插入", _ => { }, DropdownMenuAction.Status.Disabled);
+            var point = evt.mousePosition;
+            if (node != null && profile.Registry.Find(node.ModelType) != null && node.ModelType != typeof(GraphVariableNode))
+                evt.menu.AppendAction("替换节点…", _ => window.Library.OpenReplacement(node, point));
+            if (edge != null && edge.Model.GetType() == typeof(BaseConnection))
+                evt.menu.AppendAction("在线上插入…", _ => window.Library.OpenInsertion(edge, point));
         }
 
         internal void ClosePreview()
@@ -187,7 +164,7 @@ namespace Atom.GraphProcessor.Editors
                 var diff = result.Diff;
                 info.text = diff.Changed ? $"{diff.changes.Count} 项变化 · 可一次撤销" : "没有变化";
                 if (!diff.Changed) return;
-                if (edit.op == "replace") list.Add(new Label("仅迁移同名同类型的注册参数，保留现有连线和分组。"));
+                if (edit.op == "replace") list.Add(new Label("检查参数和端口映射，保留原位置及分组。"));
                 if (edit.op == "insert") list.Add(new Label("应用后可继续连接其他输入。"));
                 ShowChanges(list, diff);
                 var apply = new Button { text = "应用", name = "ApplyEdit" };
