@@ -14,35 +14,33 @@
  */
 #endregion
 
-using System.Collections.Generic;
 using Atom;
 using Atom.GraphProcessor;
 
-[NodeMenu("Sub")]
+[System.Serializable]
 public class SubNode : BaseNode
 {
-    public List<string> ports = new List<string>();
+    public float inputA, inputB;
+}
+
+public sealed class SubNodeDefinition : NodeDefinition<SubNode>
+{
+    protected override void Define(NodeBuilder<SubNode> node)
+    {
+        node.Key(nameof(SubNode)).Menu("Sub").Category("纯函数").Color(.21f, .64f, .44f)
+            .Icon("minus").Tooltip("计算 A 减去 B 的差。未接线时使用对应输入框的默认值。").Keywords("-", "减法", "subtract", "jf", "jianfa", "math", "数学")
+            .Input("InputA", n => n.inputA, "A", configure: p => p.Tooltip("被减数，接线后使用上游值"))
+            .Input("InputB", n => n.inputB, "B", configure: p => p.Tooltip("减数，接线后使用上游值"))
+            .Output<float>(ConstValues.FLOW_OUT_PORT_NAME, "Result", cache: true);
+    }
 }
 
 [ViewModel(typeof(SubNode))]
 public class SubNodeProcessor : BaseNodeProcessor, IGetPortValue, IGetPortValue<float>
 {
-    public SubNodeProcessor(BaseNode model) : base(model)
-    {
-        AddPort(new PortProcessor("InputA", BasePort.Direction.Left, BasePort.Capacity.Single, typeof(float)));
-        AddPort(new PortProcessor("InputB", BasePort.Direction.Left, BasePort.Capacity.Single, typeof(float)));
-        AddPort(new PortProcessor(ConstValues.FLOW_OUT_PORT_NAME, BasePort.Direction.Right, BasePort.Capacity.Multi, typeof(float))
-        {
-            HideLabel = true
-        });
-    }
+    public SubNodeProcessor(BaseNode model) : base(model, MathWorkflow.Registry.Find(typeof(SubNode))) { }
 
-    public object GetValue(string port)
-    {
-        var inputAValue = Ports["InputA"].GetConnectionValue<float>();
-        var inputBValue = Ports["InputB"].GetConnectionValue<float>();
-        return inputAValue - inputBValue;
-    }
+    public object GetValue(string port) => ((IGetPortValue<float>)this).GetValue(port);
 
     float IGetPortValue<float>.GetValue(string port)
     {

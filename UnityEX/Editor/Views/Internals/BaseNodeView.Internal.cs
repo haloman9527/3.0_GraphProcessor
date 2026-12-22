@@ -38,8 +38,6 @@ namespace Atom.GraphProcessor.Editors
         public readonly VisualElement nodeBorder;
         public readonly VisualElement topPortContainer;
         public readonly VisualElement bottomPortContainer;
-        public readonly VisualElement titleInputPortContainer;
-        public readonly VisualElement titleOutputPortContainer;
         public readonly VisualElement horizontalDivider;
         public readonly VisualElement verticalDivider;
 
@@ -78,7 +76,8 @@ namespace Atom.GraphProcessor.Editors
         public BaseGraphView Owner { get; private set; }
         public BaseNodeProcessor ViewModel { get; protected set; }
 
-        public SerializedProperty BindingProperty { get; private set; }
+        [System.Obsolete("节点不再绑定原资产，请使用 ViewModel 和 Owner.Context.Session。")]
+        public SerializedProperty BindingProperty => null;
         public IGraphElementProcessor V => ViewModel;
 
         public IReadOnlyDictionary<string, BasePortView> PortViews => portViews;
@@ -89,6 +88,8 @@ namespace Atom.GraphProcessor.Editors
         {
             styleSheets.Add(GraphProcessorEditorStyles.DefaultStyles.BaseNodeViewStyle);
 
+            // 默认 GraphView 的中间容器会裁剪边框以外的半个端口。
+            mainContainer.style.overflow = Overflow.Visible;
             var contents = mainContainer.Q("contents");
 
             nodeBorder = this.Q(name: "node-border");
@@ -110,16 +111,7 @@ namespace Atom.GraphProcessor.Editors
 
             outputContainer.style.alignItems = Align.FlexEnd;
 
-            titleInputPortContainer = new VisualElement { name = "title-input" };
-            titleContainer.Add(titleInputPortContainer);
-            titleInputPortContainer.SendToBack();
-
-            titleOutputPortContainer = new VisualElement { name = "title-output" };
-            titleContainer.Add(titleOutputPortContainer);
-            titleOutputPortContainer.BringToFront();
-
             controls.RegisterCallback<BaseVisualElement.ChildChangedEvent>(OnChildChanged);
-            this.RegisterCallback<PointerDownEvent>(OnPointerDown);
         }
 
         #region Initialize
@@ -132,18 +124,44 @@ namespace Atom.GraphProcessor.Editors
         
         public void Init()
         {
-            // 初始化
             base.SetPosition(new Rect(ViewModel.Position.ToVector2(), GetPosition().size));
+            BuildVisuals(false);
+            ViewModel.PropertyChanged += OnViewModelChanged;
+            ViewModel.onPortAdded += OnPortAdded;
+            ViewModel.onPortRemoved += OnPortRemoved;
+            DoInit();
+        }
+
+        // 目录样本只复用节点外观，不执行业务视图初始化，也不订阅图的变更。
+        internal void BuildPreview(BaseNodeProcessor sample, BaseGraphView graph)
+        {
+            SetUp(sample, graph);
+            BuildVisuals(true);
+        }
+
+        private void BuildVisuals(bool preview)
+        {
             this.title = ViewModel.Title;
             this.tooltip = ViewModel.Tooltip;
 
-            var color = ViewModel.TitleColor.ToColor();
-            var lum = 0.299f * color.r + 0.587f * color.g + 0.114f * color.b;
-            this.nodeLabel.style.color = lum > 0.5f && ViewModel.TitleColor.a > 0.5f ? Color.black : Color.white * 0.9f;
-            this.titleContainer.style.backgroundColor = color;
+            AddToClassList("gp-node");
+            RefreshTitleColor();
+            if (ViewModel.Ports.Values.Any(p => p.ValueMode == PortValueMode.OutputComputed || p.ValueMode == PortValueMode.OutputConstant))
+                AddToClassList("gp-value-node");
+            InstallBlueprintHeader(preview);
+            // 动态端口的两列都参与尺寸计算，避免输出列覆盖输入控件或底部按钮。
+            if (ViewModel.Definition?.Ports.Any(t => t.Repeatable || t.Condition != null || t.TypeGroup != null) == true)
+                AddToClassList("gp-dynamic-ports");
+            if (ViewModel.Definition != null)
+                foreach (var template in ViewModel.Definition.Ports.Where(t => t.Repeatable))
+                {
+                    var add = new Button(preview ? null : () => Owner.Context.Do(new GraphEditCommand(Owner.ViewModel,
+                        new[] { GraphEdit.AddPin(ViewModel, template.Id) })))
+                    { name = "AddPin-" + template.Id, text = "＋ 添加" + template.Label + (template.Direction.IsInput() ? "输入" : "输出") };
+                    add.AddToClassList("gp-pin-add");
+                    nodeBorder.Add(add);
+                }
 
-            OnIndexChanged(-1, ViewModel.Index);
-            
             foreach (var port in ViewModel.InPorts)
             {
                 AddPortView(port);
@@ -156,20 +174,13 @@ namespace Atom.GraphProcessor.Editors
 
             foreach (var portView in portViews.Values)
             {
-                portView.Init();
+                portView.Init(preview);
             }
 
             RefreshPorts();
             RefreshPortContainer();
             RefreshControls();
             RefreshContentsHorizontalDivider();
-            
-            ViewModel.PropertyChanged += OnViewModelChanged;
-            ViewModel.onPortAdded += OnPortAdded;
-            ViewModel.onPortRemoved += OnPortRemoved;
-            ViewModel.onIndexChanged += OnIndexChanged;
-            
-            this.DoInit();
         }
 
         public void UnInit()
@@ -182,7 +193,6 @@ namespace Atom.GraphProcessor.Editors
             ViewModel.PropertyChanged -= OnViewModelChanged;
             ViewModel.onPortAdded -= OnPortAdded;
             ViewModel.onPortRemoved -= OnPortRemoved;
-            ViewModel.onIndexChanged -= OnIndexChanged;
             this.DoUnInit();
         }
 
@@ -196,54 +206,41 @@ namespace Atom.GraphProcessor.Editors
             RefreshContentsHorizontalDivider();
         }
 
-        private void OnPointerDown(PointerDownEvent evt)
+        internal void SelectDownstream()
         {
-            if (evt.shiftKey)
+            m_BfsVisited.Clear();
+            m_BfsQueue.Clear();
+            m_BfsQueue.Enqueue(this);
+            while (m_BfsQueue.Count > 0)
             {
-                // 复用字段级集合，避免每次 Shift+Click 分配 HashSet/Queue
-                m_BfsVisited.Clear();
-                m_BfsQueue.Clear();
-                m_BfsQueue.Enqueue(this);
-                while (m_BfsQueue.Count > 0)
-                {
-                    var n = m_BfsQueue.Dequeue();
-                    if (!m_BfsVisited.Add(n))
-                        continue;
+                var n = m_BfsQueue.Dequeue();
+                if (!m_BfsVisited.Add(n))
+                    continue;
 
-                    foreach (var p in n.ViewModel.OutPorts)
+                foreach (var p in n.ViewModel.OutPorts)
+                {
+                    foreach (var c in p.Connections)
                     {
-                        foreach (var c in p.Connections)
-                        {
-                            if (Owner.NodeViews.TryGetValue(c.ToNodeID, out var nv))
-                                m_BfsQueue.Enqueue(nv);
-                        }
+                        if (Owner.NodeViews.TryGetValue(c.ToNodeID, out var nv))
+                            m_BfsQueue.Enqueue(nv);
                     }
                 }
-
-                // 直接遍历过滤，不用 LINQ
-                var selectables = new List<BaseNodeView>(m_BfsVisited.Count);
-                foreach (var n in m_BfsVisited)
-                {
-                    if (n.Selectable)
-                        selectables.Add(n);
-                }
-                Owner.AddToSelection(selectables);
-                evt.StopPropagation();
             }
-        }
 
-        private void OnIndexChanged(int oldIndex, int newIndex)
-        {
-            if (this.Owner.Context.graphWindow.UnityGraphAssetSO != null)
+            // 直接遍历过滤，不用 LINQ
+            var selectables = new List<BaseNodeView>(m_BfsVisited.Count);
+            foreach (var n in m_BfsVisited)
             {
-                this.Owner.Context.graphWindow.UnityGraphAssetSO.Update();
-                this.BindingProperty = this.Owner.Context.graphWindow.UnityGraphAssetSO.FindProperty($"data.nodes.Array.data[{newIndex}]");
+                if (n.Selectable)
+                    selectables.Add(n);
             }
+            Owner.AddToSelection(selectables);
         }
 
         private void OnPortAdded(PortProcessor port)
         {
             AddPortView(port);
+            portViews[port.Name].Init();
             RefreshPorts();
             RefreshContentsHorizontalDivider();
             RefreshPortContainer();
@@ -255,6 +252,84 @@ namespace Atom.GraphProcessor.Editors
             RefreshPorts();
             RefreshContentsHorizontalDivider();
             RefreshPortContainer();
+        }
+
+        private void RefreshTitleColor()
+        {
+            var color = ViewModel.TitleColor.ToColor();
+            if (color.a == 0) color = new Color(.24f, .50f, .78f);
+            titleContainer.style.backgroundColor = ViewModel.Header != null ? color : Color.Lerp(new Color(.09f, .12f, .16f), color, .52f);
+            nodeLabel.style.color = Color.white;
+        }
+
+        private void InstallBlueprintHeader(bool preview)
+        {
+            var shade = new VisualElement { pickingMode = PickingMode.Ignore };
+            shade.StretchToParentSize();
+            shade.generateVisualContent += ctx =>
+            {
+                var rect = shade.contentRect;
+                if (rect.width <= 0 || rect.height <= 0) return;
+                var mesh = ctx.Allocate(4, 6);
+                var light = new Color32(255, 255, 255, 10);
+                var dark = new Color32(10, 16, 26, 115);
+                if (ViewModel.Header != null)
+                {
+                    light = new Color32(22, 25, 34, 115);
+                    dark = new Color32(24, 29, 38, 204);
+                }
+                void Corner(float x, float y, Color32 tint) => mesh.SetNextVertex(new Vertex
+                    { position = new Vector3(x, y, Vertex.nearZ), tint = tint });
+                Corner(0, 0, light);
+                Corner(rect.width, 0, dark);
+                Corner(rect.width, rect.height, dark);
+                Corner(0, rect.height, light);
+                mesh.SetNextIndex(0); mesh.SetNextIndex(1); mesh.SetNextIndex(2);
+                mesh.SetNextIndex(2); mesh.SetNextIndex(3); mesh.SetNextIndex(0);
+            };
+            titleContainer.Insert(0, shade);
+            if (ViewModel.Header is IBlueprintHeader header)
+            {
+                var badge = new Label(header.Category) { pickingMode = PickingMode.Ignore };
+                badge.AddToClassList("gp-category");
+                titleContainer.Insert(titleContainer.IndexOf(nodeLabel) + 1, badge);
+                BlueprintArt.Icon(nodeIcon, header.IconName, 19, "#dce9ff");
+                AddToClassList("bp-card");
+                foreach (var layer in new[] { "bp-shadow", "bp-halo", "bp-outline" })
+                {
+                    var rim = new VisualElement { pickingMode = PickingMode.Ignore };
+                    rim.AddToClassList(layer);
+                    nodeBorder.parent.Insert(nodeBorder.parent.IndexOf(nodeBorder), rim);
+                }
+                var body = new VisualElement { pickingMode = PickingMode.Ignore };
+                body.AddToClassList("bp-body");
+                body.generateVisualContent += ctx =>
+                {
+                    var size = body.contentRect.size;
+                    if (size.x <= 0 || size.y <= 0) return;
+                    var mesh = ctx.Allocate(4, 6);
+                    void VertexAt(float x, float y, Color32 color) => mesh.SetNextVertex(new Vertex
+                        { position = new Vector3(x, y, Vertex.nearZ), tint = color });
+                    VertexAt(0, 0, new Color32(50, 55, 63, 255));
+                    VertexAt(size.x, 0, new Color32(43, 47, 54, 255));
+                    VertexAt(size.x, size.y, new Color32(37, 41, 47, 255));
+                    VertexAt(0, size.y, new Color32(44, 49, 56, 255));
+                    mesh.SetNextIndex(0); mesh.SetNextIndex(1); mesh.SetNextIndex(2);
+                    mesh.SetNextIndex(2); mesh.SetNextIndex(3); mesh.SetNextIndex(0);
+                };
+                nodeBorder.Insert(0, body);
+                int firstRow = header.IconName == "bolt" ? 2 : header.IconName == "number" && ViewModel.InPorts.Any() ? 1 : 0;
+                bool exec = ViewModel.Ports.Values.Any(p => p.IsExecution);
+                if (firstRow > 0) inputContainer.style.paddingTop = firstRow * 35 + (exec ? 6 : 0);
+                if (exec)
+                {
+                    var divider = new VisualElement { pickingMode = PickingMode.Ignore };
+                    divider.AddToClassList("bp-flow-line");
+                    nodeBorder.Add(divider);
+                }
+                if (header.IconName == "curve") controls.Add(BlueprintCurve.Create(ViewModel, Owner.Context, preview));
+                nodeIcon.style.display = DisplayStyle.Flex;
+            }
         }
 
         private void OnViewModelChanged(object sender, PropertyChangedEventArgs e)
@@ -275,9 +350,7 @@ namespace Atom.GraphProcessor.Editors
                 }
                 case ConstValues.NODE_TITLE_COLOR_NAME:
                 {
-                    titleContainer.style.backgroundColor = node.TitleColor.ToColor();
-                    var lum = 0.299f * node.TitleColor.r + 0.587f * node.TitleColor.g + 0.114f * node.TitleColor.b;
-                    NodeLabel.style.color = lum > 0.5f && node.TitleColor.a > 0.5f ? Color.black : Color.white * 0.9f;
+                    RefreshTitleColor();
                     break;
                 }
                 case ConstValues.NODE_TOOLTIP_NAME:
@@ -301,40 +374,31 @@ namespace Atom.GraphProcessor.Editors
         private void AddPortView(PortProcessor port)
         {
             var portView = NewPortView(port);
-            if (port.Name == ConstValues.FLOW_IN_PORT_NAME)
+            // 端口名称是资产里的连接标识。布局只看方向和用途，不再把特定名称送到标题栏。
+            var container = port.Direction switch
             {
-                titleInputPortContainer.Add(portView);
-            }
-            else if (port.Name == ConstValues.FLOW_OUT_PORT_NAME)
+                BasePort.Direction.Left => inputContainer,
+                BasePort.Direction.Right => outputContainer,
+                BasePort.Direction.Top => topPortContainer,
+                BasePort.Direction.Bottom => bottomPortContainer,
+                _ => throw new System.ArgumentOutOfRangeException(nameof(port))
+            };
+            if (port.IsVariablePin)
             {
-                titleOutputPortContainer.Add(portView);
+                int index = ViewModel.Model.pins.IndexOf(port.Name);
+                var next = container.Children().OfType<BasePortView>().FirstOrDefault(v => v.ViewModel.IsVariablePin &&
+                    ViewModel.Model.pins.IndexOf(v.ViewModel.Name) > index);
+                if (next == null) container.Add(portView);
+                else container.Insert(container.IndexOf(next), portView);
             }
-            else
+            else if (port.IsExecution)
             {
-                switch (port.Direction)
-                {
-                    case BasePort.Direction.Left:
-                    {
-                        inputContainer.Add(portView);
-                        break;
-                    }
-                    case BasePort.Direction.Top:
-                    {
-                        topPortContainer.Add(portView);
-                        break;
-                    }
-                    case BasePort.Direction.Right:
-                    {
-                        outputContainer.Add(portView);
-                        break;
-                    }
-                    case BasePort.Direction.Bottom:
-                    {
-                        bottomPortContainer.Add(portView);
-                        break;
-                    }
-                }
+                int index = 0;
+                while (index < container.childCount && container[index] is BasePortView existing &&
+                       existing.ViewModel.IsExecution) index++;
+                container.Insert(index, portView);
             }
+            else container.Add(portView);
             portView.SetUp(port, Owner);
             portViews[port.Name] = portView;
         }
@@ -374,16 +438,6 @@ namespace Atom.GraphProcessor.Editors
                 bottomPortContainer.RemoveFromClassList("hidden");
             else
                 bottomPortContainer.AddToClassList("hidden");
-
-            if (titleInputPortContainer.childCount > 0)
-                titleInputPortContainer.RemoveFromClassList("hidden");
-            else
-                titleInputPortContainer.AddToClassList("hidden");
-
-            if (titleOutputPortContainer.childCount > 0)
-                titleOutputPortContainer.RemoveFromClassList("hidden");
-            else
-                titleOutputPortContainer.AddToClassList("hidden");
         }
 
         private void RefreshControls()

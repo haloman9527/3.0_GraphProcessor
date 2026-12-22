@@ -1,4 +1,4 @@
-﻿#region 注 释
+#region 注 释
 
 /***
  *
@@ -22,6 +22,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using UnityEditor.Experimental.GraphView;
 using UnityEngine.UIElements;
+using UnityEngine;
 
 namespace Atom.GraphProcessor.Editors
 {
@@ -83,20 +84,36 @@ namespace Atom.GraphProcessor.Editors
             GraphView = graphView;
         }
 
-        public void Init()
+        public void Init() => Init(false);
+
+        internal void Init(bool preview)
         {
             this.portName = ViewModel.Name;
-            this.tooltip = ViewModel.Name;
+            if (ViewModel.DisplayName != null) PortLabel.text = ViewModel.DisplayName;
+            RefreshPortDescription();
 
             if (ViewModel.HideLabel)
                 this.PortLabel.AddToClassList("hidden");
 
-            this.RegisterCallback<MouseDownEvent>(OnMouseDown);
-            this.RegisterCallback<MouseUpEvent>(OnMouseUp);
-            this.RegisterCallback<MouseCaptureOutEvent>(OnMouseCaptureOut);
-
-            ViewModel.PropertyChanged += OnViewModelChanged;
-            this.DoInit();
+            if (!preview)
+            {
+                RegisterCallback<MouseDownEvent>(OnMouseDown);
+                RegisterCallback<MouseUpEvent>(OnMouseUp);
+                RegisterCallback<MouseCaptureOutEvent>(OnMouseCaptureOut);
+                ViewModel.PropertyChanged += OnViewModelChanged;
+                ViewModel.OnConnectionChanged += RefreshDefault;
+                RegisterCallback<MouseDownEvent>(OnAltClick, TrickleDown.TrickleDown);
+            }
+            InitBlueprint(preview);
+            if (ViewModel.IsVariablePin)
+            {
+                var remove = new Button(preview ? null : () => GraphView.Context.Do(new GraphEditCommand(GraphView.ViewModel,
+                    new[] { GraphEdit.RemovePin(ViewModel) }))) { name = "RemovePin-" + ViewModel.Name, text = "−", tooltip = "移除此端口及连线，可撤销" };
+                remove.AddToClassList("gp-pin-remove");
+                Add(remove);
+            }
+            RefreshDynamic();
+            if (!preview) DoInit();
         }
 
         public void UnInit()
@@ -106,6 +123,10 @@ namespace Atom.GraphProcessor.Editors
             this.UnregisterCallback<MouseCaptureOutEvent>(OnMouseCaptureOut);
 
             ViewModel.PropertyChanged -= OnViewModelChanged;
+            if (node is BaseNodeView view) view.nodeBorder.UnregisterCallback<GeometryChangedEvent>(OnBorderChanged);
+            ViewModel.OnConnectionChanged -= RefreshDefault;
+            if (readDefault != null) GraphView.Context.Unwatch(watchedNode, RefreshValue);
+            UnregisterCallback<MouseDownEvent>(OnAltClick, TrickleDown.TrickleDown);
             this.DoUnInit();
         }
 
@@ -113,16 +134,161 @@ namespace Atom.GraphProcessor.Editors
 
         #region Callback
 
+        private VisualElement defaultField;
+        private Button sourceButton;
+        private Label sourceLabel;
+        private Action readDefault;
+        private long watchedNode;
+
+        private void InitBlueprint(bool preview)
+        {
+            var port = ViewModel;
+            bool execution = port.IsExecution;
+            AddToClassList(direction == Direction.Input ? "gp-in" : "gp-out");
+            if (orientation == Orientation.Horizontal) AddToClassList("gp-horizontal");
+            if (execution)
+            {
+                AddToClassList("gp-exec");
+                // 图标独立于 GraphView 的连接器重绘，命中区域仍由连接器负责。
+                CapIcon.AddToClassList("gp-exec-arrow");
+            }
+            if (orientation == Orientation.Horizontal)
+            {
+                CapIconBG.pickingMode = PickingMode.Ignore;
+                Connector.RegisterCallback<GeometryChangedEvent>(_ => AlignConnector());
+                if (node is BaseNodeView view) view.nodeBorder.RegisterCallback<GeometryChangedEvent>(OnBorderChanged);
+                RegisterCallback<GeometryChangedEvent>(_ => AlignConnector());
+                RegisterCallback<CustomStyleResolvedEvent>(_ => RefreshDefault());
+            }
+            if (port.ValueMode == PortValueMode.OutputComputed)
+            {
+                var result = new Label { name = "Preview-" + port.Name };
+                result.AddToClassList("gp-result");
+                Add(result);
+                if (preview) result.text = "—";
+                else
+                {
+                    readDefault = () => GraphView.Context.Preview(port, result);
+                    GraphView.Context.Watch(watchedNode = port.Owner.ID, RefreshValue);
+                    readDefault();
+                }
+            }
+            if (port.ParameterName != null)
+            {
+                var node = port.Owner;
+                var p = preview ? GraphView.Context.ResolveDefinition(node)?.Find(port.ParameterName) : port.BoundParameter;
+                if (p == null || p.ValueType != port.PortType)
+                {
+                    if (!preview) throw new ArgumentException($"{node.Title}.{port.Name} 默认值绑定无效。");
+                    var warning = new Label(p == null ? "未绑定" : "类型不符") { name = "InvalidDefault" };
+                    warning.style.color = BlueprintArt.ColorOf("#ffc76b");
+                    Add(warning);
+                    RefreshDefault();
+                    return;
+                }
+                defaultField = PortFieldFactory.BuildField(GraphView.Context, node, p, port, true, out readDefault, null, preview);
+                if (defaultField is Atom.UIElements.IScrubbableVectorField vector)
+                {
+                    defaultField.style.width = 72 * vector.Components.Count;
+                    this.node?.AddToClassList("gp-value-node");
+                }
+                Add(defaultField);
+                if (!preview) GraphView.Context.Watch(watchedNode = port.Owner.ID, RefreshValue);
+            }
+            if (!preview && port.ValueMode == PortValueMode.InputDefault)
+            {
+                sourceButton = new Button { tooltip = "单击定位来源，双击选中" };
+                GraphView.Context.graphWindow.SelectionTools.BindNodeLink(sourceButton,
+                    () => port.Connections.Count == 0 ? (long?)null : port.Connections[0].FromNodeID);
+                sourceButton.AddToClassList("gp-source");
+                sourceButton.Add(BlueprintArt.Glyph("path", 13, "#a1e5bd"));
+                sourceLabel = new Label { pickingMode = PickingMode.Ignore };
+                sourceButton.Add(sourceLabel);
+                sourceButton.RegisterCallback<MouseDownEvent>(e => e.StopPropagation());
+                Add(sourceButton);
+            }
+            RefreshDefault();
+        }
+
+        private void OnBorderChanged(GeometryChangedEvent evt) => AlignConnector();
+
+        private void AlignConnector()
+        {
+            if (!(node is BaseNodeView owner) || !(owner.nodeBorder.layout.width > 0) || !(Connector.layout.width > 0)) return;
+            // 移动真实连接器所在的端口，确保拖拽命中和曲线锚点与绘制位置一致。
+            var center = Connector.ChangeCoordinatesTo(owner.nodeBorder, Connector.contentRect.center);
+            float edge = direction == Direction.Input ? 0 : owner.nodeBorder.layout.width;
+            float delta = edge - center.x;
+            if (Mathf.Abs(delta) > .51f) style.left = (style.left.keyword == StyleKeyword.Undefined ? style.left.value.value : 0f) + delta;
+        }
+
+        private void OnAltClick(MouseDownEvent evt)
+        {
+            if (!evt.altKey || evt.button != 0 || direction != Direction.Input || ViewModel.Connections.Count != 1) return;
+            evt.StopImmediatePropagation();
+            GraphView.Context.Disconnect(ViewModel.Connections[0]);
+        }
+
+        private void RefreshValue(GraphChangeSet change)
+        {
+            if (ViewModel.ValueMode == PortValueMode.OutputComputed || change.HasDirectChange(ViewModel.Owner.ID))
+                readDefault?.Invoke();
+        }
+
+        private void RefreshDynamic()
+        {
+            var port = ViewModel;
+            if (port.IsConditional)
+            {
+                style.display = port.IsActive || port.Connections.Count != 0 ? DisplayStyle.Flex : DisplayStyle.None;
+                style.opacity = port.IsActive ? 1f : .55f;
+                PortLabel.text = (port.DisplayName ?? port.Name) + (port.IsActive ? "" : "（停用）");
+            }
+            if (port.IsWildcard) PortLabel.text = port.Name + " · " + (port.PortType == typeof(object) ? "通配" : port.PortType.Name);
+        }
+
+        private void RefreshDefault()
+        {
+            RefreshDynamic();
+            bool used = ViewModel.Connections.Count != 0;
+            EnableInClassList("gp-connected", used);
+            CapIconBG.style.borderLeftColor = CapIconBG.style.borderRightColor = portColor;
+            CapIconBG.style.borderTopColor = CapIconBG.style.borderBottomColor = portColor;
+            CapIconBG.style.backgroundColor = used ? portColor : new Color(.14f, .16f, .18f);
+            Connector.MarkDirtyRepaint();
+            if (sourceButton == null) return;
+            defaultField.style.display = used ? DisplayStyle.None : DisplayStyle.Flex;
+            sourceButton.style.display = used ? DisplayStyle.Flex : DisplayStyle.None;
+            sourceLabel.text = used ? ViewModel.Connections[0].FromPort.Owner.Title : string.Empty;
+            readDefault();
+        }
+
+        private void RefreshPortDescription()
+        {
+            var directionText = ViewModel.Direction.IsInput() ? "输入" : "输出";
+            var capacityText = ViewModel.Capacity == BasePort.Capacity.Single ? "单连接" : "多连接";
+            var typeName = ViewModel.PortType.Name;
+            visualClass = "port-" + typeName;
+            var kind = ViewModel.IsExecution ? "执行" : "数据 · " + typeName;
+            tooltip = $"{ViewModel.Name} · {directionText} · {kind} · {capacityText}";
+        }
+
         private void OnViewModelChanged(object sender, PropertyChangedEventArgs e)
         {
             var port = sender as PortProcessor;
             switch (e.PropertyName)
             {
+                case nameof(PortProcessor.IsActive):
+                    RefreshDynamic();
+                    break;
                 case nameof(BasePort.portType):
                 {
                     this.portType = port.PortType;
+                    RefreshDynamic();
+                    RefreshPortDescription();
                     break;
                 }
+                case "m_HideLabel":
                 case "hideLabel":
                 {
                     if (port.HideLabel)

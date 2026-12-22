@@ -62,6 +62,7 @@ namespace Atom.GraphProcessor
                 }
 
                 var noteProcessor = ViewModelFactory.ProduceViewModel(note) as StickyNoteProcessor;
+                noteProcessor.Owner = this;
                 m_Notes.Add(note.id, noteProcessor);
             }
         }
@@ -80,9 +81,12 @@ namespace Atom.GraphProcessor
 
         public void AddNote(StickyNoteProcessor note)
         {
+            GraphEditSession.RequireWrite(this);
             if (note == null || m_Notes.ContainsKey(note.ID))
                 return;
 
+            if (note.Owner != null && note.Owner != this) throw new InvalidOperationException("便签属于其他图。");
+            note.Owner = this;
             m_Notes.Add(note.ID, note);
             m_Model.notes.Add(note.Model);
             m_GraphEvents.Publish(new AddNoteEventArgs(note));
@@ -90,6 +94,7 @@ namespace Atom.GraphProcessor
 
         public void RemoveNote(long id)
         {
+            GraphEditSession.RequireWrite(this);
             if (!m_Notes.TryGetValue(id, out var note))
                 return;
             m_Notes.Remove(note.ID);

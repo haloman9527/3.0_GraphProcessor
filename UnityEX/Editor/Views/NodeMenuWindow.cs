@@ -88,6 +88,15 @@ namespace Atom.GraphProcessor.Editors
 
             public int Compare(INodeEntry x, INodeEntry y)
             {
+                // 搜索树依赖同目录项连续排列，最近使用仅用于同目录的叶节点。
+                for (int i = 0; i < Math.Min(x.Menu.Length, y.Menu.Length) - 1; i++)
+                {
+                    var order = string.CompareOrdinal(x.Menu[i], y.Menu[i]);
+                    if (order != 0)
+                        return order;
+                }
+                if (x.Menu.Length != y.Menu.Length)
+                    return y.Menu.Length.CompareTo(x.Menu.Length);
                 usage.TryGetValue(x.Path, out var ux);
                 usage.TryGetValue(y.Path, out var uy);
                 if (ux != uy)
@@ -107,6 +116,7 @@ namespace Atom.GraphProcessor.Editors
 
         public void Initialize(string treeName, BaseGraphView graphView)
         {
+            entries.Clear();
             this.treeName = treeName;
             this.graphView = graphView;
             this.filter = null;
@@ -125,8 +135,10 @@ namespace Atom.GraphProcessor.Editors
 
         public bool OnSelectEntry(SearchTreeEntry searchTreeEntry, SearchWindowContext context)
         {
+            if (graphView?.panel == null || graphView.Context.graphWindow.GraphView != graphView)
+                return false;
             var windowRoot = graphView.Context.graphWindow.rootVisualElement;
-            var windowMousePosition = windowRoot.ChangeCoordinatesTo(windowRoot.parent, context.screenMousePosition - graphView.Context.graphWindow.position.position);
+            var windowMousePosition = windowRoot.LocalToWorld(context.screenMousePosition - graphView.Context.graphWindow.position.position);
             var graphMousePosition = graphView.contentViewContainer.WorldToLocal(windowMousePosition);
 
             var nodeEntry = searchTreeEntry.userData as INodeEntry;
@@ -141,9 +153,19 @@ namespace Atom.GraphProcessor.Editors
             if (!handled)
                 graphView.Context.Do(new AddNodeCommand(graphView.ViewModel, node));
 
-            s_UsageTick[nodeEntry.Path] = ++s_Tick;
+            if (graphView.ViewModel.Nodes.ContainsKey(node.ID))
+            {
+                s_UsageTick[nodeEntry.Path] = ++s_Tick;
+                var view = graphView.GetNodeView(node.ID);
+                if (view != null)
+                {
+                    graphView.ClearSelection();
+                    graphView.AddToSelection(view);
+                }
+            }
             
             graphView.Context.graphWindow.Focus();
+            graphView.Focus();
             return true;
         }
 
@@ -155,7 +177,8 @@ namespace Atom.GraphProcessor.Editors
             var visibleEntries = new List<INodeEntry>(entries.Count);
             foreach (var nodeEntry in entries)
             {
-                if (filter != null && !filter(nodeEntry))
+                if (nodeEntry?.Menu == null || nodeEntry.Menu.Length == 0 || string.IsNullOrEmpty(nodeEntry.Path) ||
+                    filter != null && !filter(nodeEntry))
                     continue;
                 visibleEntries.Add(nodeEntry);
             }
@@ -188,7 +211,10 @@ namespace Atom.GraphProcessor.Editors
                     }
                 }
 
-                tree.Add(new SearchTreeEntry(new GUIContent(nodeName))
+                var typeName = nodeEntry.NodeType?.Name;
+                if (!string.IsNullOrEmpty(typeName) && !typeName.StartsWith(nodeName, StringComparison.OrdinalIgnoreCase))
+                    nodeName += "  ·  " + typeName;
+                tree.Add(new SearchTreeEntry(new GUIContent(nodeName, nodeEntry.Path))
                 {
                     level = nodeEntry.Menu.Length,
                     userData = nodeEntry

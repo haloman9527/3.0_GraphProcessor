@@ -1,4 +1,4 @@
-﻿#region 注 释
+#region 注 释
 
 /***
  *
@@ -82,6 +82,18 @@ namespace Atom.GraphProcessor
         {
             get => Model.position;
             set => SetFieldValue(ref Model.position, value, nameof(Model.position));
+        }
+
+        public InternalVector2Int Size
+        {
+            get => Model.size;
+            set => SetFieldValue(ref Model.size, value, nameof(Model.size));
+        }
+
+        public bool ManualSize
+        {
+            get => Model.manualSize;
+            set => SetFieldValue(ref Model.manualSize, value, nameof(Model.manualSize));
         }
 
         public InternalColor BackgroundColor

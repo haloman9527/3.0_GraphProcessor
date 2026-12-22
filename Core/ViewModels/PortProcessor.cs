@@ -18,12 +18,13 @@
 
 using System;
 using System.Collections.Generic;
-using UnityEngine;
 
 namespace Atom.GraphProcessor
 {
+    public enum PortValueMode { None, InputDefault, OutputConstant, OutputComputed }
+
     [ViewModel(typeof(BasePort))]
-    public class PortProcessor : ViewModel, IGraphElementProcessor
+    public partial class PortProcessor : ViewModel, IGraphElementProcessor
     {
         #region Fields
 
@@ -34,13 +35,7 @@ namespace Atom.GraphProcessor
         private BaseNodeProcessor m_Owner;
 
         internal List<BaseConnectionProcessor> m_Connections = new List<BaseConnectionProcessor>();
-        [ThreadStatic]
-        private static HashSet<string> s_EvaluationStack;
-        [ThreadStatic]
-        private static Dictionary<string, object> s_EvaluationCache;
-        [ThreadStatic]
-        private static int s_EvaluationDepth;
-        
+
         public event Action<BaseConnectionProcessor> OnConnected;
         public event Action<BaseConnectionProcessor> onDisconnected;
         public event Action OnConnectionChanged;
@@ -90,6 +85,31 @@ namespace Atom.GraphProcessor
             get => m_Model.portType == null ? typeof(object) : m_Model.portType;
             set => SetFieldValue(ref m_Model.portType, value, nameof(BasePort.portType));
         }
+
+        // 绑定只引用注册参数，实际值始终存储在节点模型上。
+        public PortValueMode ValueMode { get; private set; }
+        public string ParameterName { get; private set; }
+        public string DisplayName { get; internal set; }
+        public bool IsExecution { get; protected set; }
+
+        public PortProcessor BindValue(PortValueMode mode, string parameter = null, string label = null)
+        {
+            if (Owner != null || IsExecution || ValueMode != PortValueMode.None)
+                throw new InvalidOperationException("请在添加数据端口前声明一次值绑定。");
+            bool input = mode == PortValueMode.InputDefault;
+            if ((!input && mode != PortValueMode.OutputConstant && mode != PortValueMode.OutputComputed) ||
+                input != Direction.IsInput() || (input && Capacity != BasePort.Capacity.Single))
+                throw new ArgumentException("默认值需要单连接输入，常量和计算结果需要输出端口。");
+            if (mode == PortValueMode.OutputComputed ? parameter != null : string.IsNullOrWhiteSpace(parameter))
+                throw new ArgumentException("可编辑端口必须指定参数，计算端口不能绑定可写参数。");
+            ValueMode = mode;
+            ParameterName = parameter;
+            DisplayName = label;
+            return this;
+        }
+
+        public GraphNodeRegistry.Parameter BoundParameter => ParameterName == null ? null :
+            (Owner?.Definition ?? (Owner?.Owner as IGraphProfile)?.Registry.Find(Owner.ModelType))?.Find(ParameterName);
 
         public bool HideLabel
         {
@@ -150,6 +170,13 @@ namespace Atom.GraphProcessor
             OnConnectionChanged?.Invoke();
         }
 
+        internal void InsertConnection(BaseConnectionProcessor connection, int index)
+        {
+            m_Connections.Insert(index, connection);
+            OnConnected?.Invoke(connection);
+            OnConnectionChanged?.Invoke();
+        }
+
         public void DisconnectTo(BaseConnectionProcessor connection)
         {
             m_Connections.Remove(connection);
@@ -177,220 +204,6 @@ namespace Atom.GraphProcessor
             }
 
             return removeNum != 0;
-        }
-
-        /// <summary>
-        /// 获取连接的第一个接口的值（直接遍历，避免 LINQ 迭代器分配）
-        /// </summary>
-        public object GetConnectionValue()
-        {
-            if (!TryEnterEvaluation(out var evaluationKey))
-                return null;
-
-            try
-            {
-                if (TryGetCachedValue<object>(evaluationKey, out var cachedValue))
-                    return cachedValue;
-
-                object result = null;
-                if (Direction.IsInput())
-                {
-                    foreach (var connection in m_Connections)
-                    {
-                        if (connection.FromNode is IGetPortValue fromPort)
-                        {
-                            result = fromPort.GetValue(connection.FromPortName);
-                            break;
-                        }
-                    }
-                }
-                else
-                {
-                    foreach (var connection in m_Connections)
-                    {
-                        if (connection.ToNode is IGetPortValue toPort)
-                        {
-                            result = toPort.GetValue(connection.ToPortName);
-                            break;
-                        }
-                    }
-                }
-
-                CacheValue(evaluationKey, result);
-                return result;
-            }
-            finally
-            {
-                ExitEvaluation(evaluationKey);
-            }
-        }
-
-        /// <summary>
-        /// 获取连接的接口的值
-        /// </summary>
-        public IEnumerable<object> GetConnectionValues()
-        {
-            if (!TryEnterEvaluation(out var evaluationKey))
-                yield break;
-
-            try
-            {
-                if (Direction.IsInput())
-                {
-                    foreach (var connection in Connections)
-                    {
-                        if (connection.FromNode is IGetPortValue fromPort)
-                            yield return fromPort.GetValue(connection.FromPortName);
-                    }
-                }
-                else
-                {
-                    foreach (var connection in Connections)
-                    {
-                        if (connection.ToNode is IGetPortValue toPort)
-                            yield return toPort.GetValue(connection.ToPortName);
-                    }
-                }
-            }
-            finally
-            {
-                ExitEvaluation(evaluationKey);
-            }
-        }
-
-        /// <summary>
-        /// 获取连接的第一个接口的值（直接遍历，避免 LINQ 迭代器分配）
-        /// </summary>
-        public T GetConnectionValue<T>()
-        {
-            if (!TryEnterEvaluation(out var evaluationKey))
-                return default;
-
-            try
-            {
-                if (TryGetCachedValue<T>(evaluationKey, out var cachedValue))
-                    return cachedValue;
-
-                T result = default;
-                var found = false;
-                if (Direction.IsInput())
-                {
-                    foreach (var connection in m_Connections)
-                    {
-                        if (connection.FromNode is IGetPortValue<T> fromPort)
-                        {
-                            result = fromPort.GetValue(connection.FromPortName);
-                            found = true;
-                            break;
-                        }
-                    }
-                }
-                else
-                {
-                    foreach (var connection in m_Connections)
-                    {
-                        if (connection.ToNode is IGetPortValue<T> toPort)
-                        {
-                            result = toPort.GetValue(connection.ToPortName);
-                            found = true;
-                            break;
-                        }
-                    }
-                }
-
-                if (found || typeof(T).IsValueType)
-                    CacheValue(evaluationKey, result);
-
-                return result;
-            }
-            finally
-            {
-                ExitEvaluation(evaluationKey);
-            }
-        }
-
-        /// <summary>
-        /// 获取连接的接口的值
-        /// </summary>
-        public IEnumerable<T> GetConnectionValues<T>()
-        {
-            if (!TryEnterEvaluation(out var evaluationKey))
-                yield break;
-
-            try
-            {
-                if (Direction.IsInput())
-                {
-                    foreach (var connection in Connections)
-                    {
-                        if (connection.FromNode is IGetPortValue<T> fromPort)
-                            yield return fromPort.GetValue(connection.FromPortName);
-                    }
-                }
-                else
-                {
-                    foreach (var connection in Connections)
-                    {
-                        if (connection.ToNode is IGetPortValue<T> toPort)
-                            yield return toPort.GetValue(connection.ToPortName);
-                    }
-                }
-            }
-            finally
-            {
-                ExitEvaluation(evaluationKey);
-            }
-        }
-
-        private bool TryEnterEvaluation(out string evaluationKey)
-        {
-            var ownerId = Owner?.ID ?? 0;
-            evaluationKey = ownerId + ":" + Name + ":" + Direction;
-            var isRootEvaluation = s_EvaluationDepth == 0;
-            s_EvaluationDepth++;
-            if (isRootEvaluation)
-                s_EvaluationCache = new Dictionary<string, object>();
-            s_EvaluationStack ??= new HashSet<string>();
-            if (s_EvaluationStack.Add(evaluationKey))
-                return true;
-
-            s_EvaluationDepth--;
-            if (s_EvaluationDepth == 0)
-                s_EvaluationCache?.Clear();
-
-            var message = $"[GraphProcessor] Cyclic port evaluation detected at node={ownerId}, port={Name}, direction={Direction}.";
-            Owner?.Owner?.ReportDiagnostic(message);
-            Debug.LogError(message);
-            return false;
-        }
-
-        private static void ExitEvaluation(string evaluationKey)
-        {
-            s_EvaluationStack?.Remove(evaluationKey);
-            s_EvaluationDepth--;
-            if (s_EvaluationDepth <= 0)
-            {
-                s_EvaluationDepth = 0;
-                s_EvaluationCache?.Clear();
-            }
-        }
-
-        private static bool TryGetCachedValue<T>(string evaluationKey, out T value)
-        {
-            if (s_EvaluationCache != null && s_EvaluationCache.TryGetValue(evaluationKey, out var cached) && cached is T typed)
-            {
-                value = typed;
-                return true;
-            }
-
-            value = default;
-            return false;
-        }
-
-        private static void CacheValue(string evaluationKey, object value)
-        {
-            s_EvaluationCache ??= new Dictionary<string, object>();
-            s_EvaluationCache[evaluationKey] = value;
         }
 
         #endregion

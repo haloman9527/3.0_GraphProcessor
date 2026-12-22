@@ -26,6 +26,9 @@ namespace Atom.GraphProcessor
     {
         [UnityEngine.HideInInspector] public long id;
         [UnityEngine.HideInInspector] public InternalVector2Int position;
+        [UnityEngine.SerializeField, UnityEngine.HideInInspector] internal string typeKey;
+        [UnityEngine.SerializeField, UnityEngine.HideInInspector] internal int schemaVersion;
+        [UnityEngine.SerializeField, UnityEngine.HideInInspector] internal System.Collections.Generic.List<string> pins;
     }
 #else
     [Serializable]
@@ -33,6 +36,9 @@ namespace Atom.GraphProcessor
     {
         public long id;
         public InternalVector2Int position;
+        internal string typeKey;
+        internal int schemaVersion;
+        internal System.Collections.Generic.List<string> pins;
     }
 #endif
 }

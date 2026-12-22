@@ -61,6 +61,8 @@ namespace Atom.GraphProcessor
             get { return m_Model; }
         }
 
+        public bool IsActive => m_From?.IsActive == true && m_To?.IsActive == true;
+
         public Type ModelType
         {
             get { return m_ModelType; }

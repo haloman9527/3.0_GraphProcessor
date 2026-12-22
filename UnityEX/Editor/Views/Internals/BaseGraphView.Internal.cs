@@ -34,6 +34,9 @@ namespace Atom.GraphProcessor.Editors
 
         private BaseGraphProcessor viewModel;
         private GraphViewContext context;
+        private const float MiniMapWidth = 208;
+        private const float MiniMapHeight = 140;
+        private const float MiniMapInset = 10;
         private MiniMap miniMap;
 
         #endregion
@@ -52,8 +55,6 @@ namespace Atom.GraphProcessor.Editors
 
         public Dictionary<long, GroupView> GroupViews { get; } = new Dictionary<long, GroupView>();
 
-        public Dictionary<long, PlacematView> PlacematViews { get; } = new Dictionary<long, PlacematView>();
-
         public Dictionary<BaseConnectionProcessor, BaseConnectionView> ConnectionViews { get; } = new Dictionary<BaseConnectionProcessor, BaseConnectionView>();
 
         public bool MiniMapActive
@@ -71,10 +72,13 @@ namespace Atom.GraphProcessor.Editors
                 {
                     miniMap = new MiniMap()
                     {
+                        // Unity 重绘时会按这两个上限重新设置外框，必须与停靠尺寸一致。
+                        maxWidth = MiniMapWidth,
+                        maxHeight = MiniMapHeight,
                         anchored = true,
                     };
-                    miniMap.SetPosition(new Rect(15, 15, 200, 200));
                     Add(miniMap);
+                    PositionMiniMap();
                 }
             }
         }
@@ -98,6 +102,12 @@ namespace Atom.GraphProcessor.Editors
 
             this.AddManipulator(new ContentZoomer() { minScale = 0.05f, maxScale = 4f });
             this.AddManipulator(new ContentDragger());
+            this.RegisterCallback<MouseDownEvent>(BeginShiftClick, TrickleDown.TrickleDown);
+            this.RegisterCallback<MouseMoveEvent>(TrackShiftClick, TrickleDown.TrickleDown);
+            this.RegisterCallback<MouseUpEvent>(EndShiftClick, TrickleDown.TrickleDown);
+            this.RegisterCallback<MouseCaptureOutEvent>(_ => shiftClickNode = null);
+            this.RegisterCallback<PointerCancelEvent>(_ => shiftClickNode = null);
+            this.RegisterCallback<KeyDownEvent>(evt => { if (evt.keyCode == KeyCode.Escape) shiftClickNode = null; }, TrickleDown.TrickleDown);
             this.AddManipulator(new SelectionDragger());
             this.AddManipulator(new RectangleSelector());
             this.StretchToParentSize();
@@ -106,6 +116,39 @@ namespace Atom.GraphProcessor.Editors
             this.RegisterCallback<MouseMoveEvent>(OnMouseMoveRealtimeSnap);
             this.RegisterCallback<MouseUpEvent>(OnMouseUpRealtimeSnap);
             this.RegisterCallback<MouseCaptureOutEvent>(OnMouseCaptureOutRealtimeSnap);
+            this.RegisterCallback<GeometryChangedEvent>(evt =>
+            {
+                if (evt.oldRect.size != evt.newRect.size) PositionMiniMap();
+            });
+            // 键盘事件不提供可靠的鼠标坐标，记录面板坐标以免重复应用画布缩放和平移。
+            RegisterCallback<PointerMoveEvent>(evt => menuPointer = evt.position, TrickleDown.TrickleDown);
+            RegisterCallback<PointerDownEvent>(evt => menuPointer = evt.position, TrickleDown.TrickleDown);
+            RegisterCallback<PointerEnterEvent>(evt => { if (evt.target == this) menuPointer = evt.position; });
+            RegisterCallback<PointerLeaveEvent>(evt => { if (evt.target == this) menuPointer = null; });
+            RegisterCallback<DetachFromPanelEvent>(_ => menuPointer = null);
+            this.RegisterCallback<ClickEvent>(OnCanvasClick);
+        }
+
+        private void PositionMiniMap()
+        {
+            if (miniMap == null || !miniMap.anchored || !(layout.width > 0 && layout.height > 0))
+                return;
+
+            bool visible = layout.width >= 390 && layout.height >= 300;
+            miniMap.style.display = visible ? DisplayStyle.Flex : DisplayStyle.None;
+            if (!visible) return;
+
+            miniMap.SetPosition(new Rect(layout.width - MiniMapWidth - MiniMapInset,
+                layout.height - MiniMapHeight - MiniMapInset, MiniMapWidth, MiniMapHeight));
+        }
+
+        private void OnCanvasClick(ClickEvent evt)
+        {
+            if (evt.button != 0 || evt.clickCount != 2 || evt.target != this && evt.target != contentViewContainer)
+                return;
+
+            OpenNodeMenuAt(evt.position);
+            evt.StopPropagation();
         }
 
         /// <summary>
@@ -183,14 +226,6 @@ namespace Atom.GraphProcessor.Editors
                             stickyNoteView.SetPosition(snapped);
                         break;
                     }
-                    case PlacematView placematView:
-                    {
-                        var rect = placematView.GetPosition();
-                        var snapped = SnapRectPosition(rect);
-                        if (snapped.position != rect.position)
-                            placematView.SetPosition(snapped);
-                        break;
-                    }
                 }
             }
         }
@@ -227,7 +262,6 @@ namespace Atom.GraphProcessor.Editors
                 yield return Context.graphWindow.StartCoroutine(GenerateConnectionViews());
                 yield return Context.graphWindow.StartCoroutine(GenerateGroupViews());
                 yield return Context.graphWindow.StartCoroutine(GenerateNoteViews());
-                yield return Context.graphWindow.StartCoroutine(GeneratePlacematViews());
 
                 ViewModel.PropertyChanged += OnViewModelChanged;
 
@@ -244,18 +278,24 @@ namespace Atom.GraphProcessor.Editors
 
                 ViewModel.GraphEvents.Subscribe<AddNoteEventArgs>(OnNoteAdded);
                 ViewModel.GraphEvents.Subscribe<RemoveNoteEventArgs>(OnNoteRemoved);
-                ViewModel.GraphEvents.Subscribe<AddPlacematEventArgs>(OnPlacematAdded);
-                ViewModel.GraphEvents.Subscribe<RemovePlacematEventArgs>(OnPlacematRemoved);
-                
+
                 // Bug 修复：协程结束时节点 worldBound 尚未经过一帧布局，延一帧后再刷新可见性
                 // 否则所有节点 controls 因 worldBound == Rect.zero 而被错误隐藏
                 schedule.Execute(() => UpdateNodeControlsVisibility()).ExecuteLater(0);
                 OnCreated();
+                schedule.Execute(() => Context.graphWindow.BlueprintReady(this));
             }
         }
 
         private void Uninit()
         {
+            ClearPortCompatibilityPreview();
+            if (menuProvider != null)
+                UnityEngine.Object.DestroyImmediate(menuProvider);
+            menuProvider = null;
+            nodeCreationRequest = null;
+            graphViewChanged -= OnGraphViewChangedCallback;
+            viewTransformChanged -= OnViewTransformChanged;
             this.Query<GraphElement>().ForEach(element =>
             {
                 if (element is IGraphElementView bindableView)
@@ -263,7 +303,7 @@ namespace Atom.GraphProcessor.Editors
                     bindableView.UnInit();
                 }
             });
-            
+
             ViewModel.PropertyChanged -= OnViewModelChanged;
 
             ViewModel.GraphEvents.Unsubscribe<AddNodeEventArgs>(OnNodeAdded);
@@ -279,9 +319,7 @@ namespace Atom.GraphProcessor.Editors
 
             ViewModel.GraphEvents.Unsubscribe<AddNoteEventArgs>(OnNoteAdded);
             ViewModel.GraphEvents.Unsubscribe<RemoveNoteEventArgs>(OnNoteRemoved);
-            ViewModel.GraphEvents.Unsubscribe<AddPlacematEventArgs>(OnPlacematAdded);
-            ViewModel.GraphEvents.Unsubscribe<RemovePlacematEventArgs>(OnPlacematRemoved);
-            
+
             OnDestroyed();
         }
 
@@ -343,18 +381,6 @@ namespace Atom.GraphProcessor.Editors
             }
         }
 
-        private IEnumerator GeneratePlacematViews()
-        {
-            var index = 0;
-            foreach (var placemat in ViewModel.Placemats.Values)
-            {
-                AddPlacematView(placemat);
-                if (index > 0 && index % 10 == 0)
-                    yield return null;
-                index++;
-            }
-        }
-
         #endregion
 
         #region API
@@ -363,7 +389,7 @@ namespace Atom.GraphProcessor.Editors
         {
             return NodeViews.GetValueOrDefault(id);
         }
-        
+
         public GroupView GetGroupView(long id)
         {
             return GroupViews.GetValueOrDefault(id);
@@ -462,25 +488,6 @@ namespace Atom.GraphProcessor.Editors
             NoteViews.Remove(noteView.ViewModel.ID);
         }
 
-        private void AddPlacematView(PlacematProcessor placemat)
-        {
-            var placematView = this.placematContainer.CreatePlacemat<PlacematView>(new Rect(placemat.Position.ToVector2(),  placemat.Size.ToVector2()), 0, placemat.Title);
-            placematView.SetUp(placemat, this);
-            placematView.Init();
-            PlacematViews.Add(placemat.ID, placematView);
-            placematView.SendToBack();
-        }
-
-        private void RemovePlacematView(PlacematProcessor placemat)
-        {
-            if (!PlacematViews.TryGetValue(placemat.ID, out var placematView))
-                return;
-
-            placematView.UnInit();
-            PlacematViews.Remove(placemat.ID);
-            this.placematContainer.Remove(placematView);
-        }
-
         /// <summary> 获取鼠标在GraphView中的坐标，如果鼠标不在GraphView内，则返回当前GraphView显示的中心点 </summary>
         public Vector2 GetMousePosition()
         {
@@ -530,7 +537,7 @@ namespace Atom.GraphProcessor.Editors
         // 标记Dirty
         public void SetDirty()
         {
-            this.Context.graphWindow?.SetHasUnsavedChanges(true);
+            this.Context?.Dirty();
         }
 
         #endregion
@@ -545,13 +552,11 @@ namespace Atom.GraphProcessor.Editors
                 case nameof(BaseGraph.pan):
                 {
                     viewTransform.position = graph.Pan.ToVector2();
-                    SetDirty();
                     break;
                 }
                 case nameof(BaseGraph.zoom):
                 {
                     viewTransform.scale = new Vector3(graph.Zoom, graph.Zoom, 1);
-                    SetDirty();
                     break;
                 }
             }
@@ -578,18 +583,6 @@ namespace Atom.GraphProcessor.Editors
         private void OnNoteRemoved(RemoveNoteEventArgs args)
         {
             RemoveNoteView(args.Note);
-            SetDirty();
-        }
-
-        private void OnPlacematAdded(AddPlacematEventArgs args)
-        {
-            AddPlacematView(args.Placemat);
-            SetDirty();
-        }
-
-        private void OnPlacematRemoved(RemovePlacematEventArgs args)
-        {
-            RemovePlacematView(args.Placemat);
             SetDirty();
         }
 
@@ -637,28 +630,37 @@ namespace Atom.GraphProcessor.Editors
             SetDirty();
         }
 
+        private NodeMenuWindow menuProvider;
+
+        private NodeMenuWindow PrepareMenu(string title)
+        {
+            if (menuProvider == null)
+            {
+                menuProvider = ScriptableObject.CreateInstance<NodeMenuWindow>();
+                menuProvider.hideFlags = HideFlags.HideAndDontSave;
+            }
+            menuProvider.Initialize(title, this);
+            BuildNodeMenu(menuProvider);
+            return menuProvider;
+        }
+
+        private Vector2? menuPointer;
+
+        public void OpenNodeMenu()
+        {
+            var point = menuPointer;
+            OpenNodeMenuAt(point.HasValue && worldBound.Contains(point.Value) ? point.Value : worldBound.center);
+        }
+
+        private void OpenNodeMenuAt(Vector2 panelPosition)
+        {
+            Context.graphWindow.OpenLibrarySearch(panelPosition);
+        }
+
         private void NodeCreationRequest(NodeCreationContext c)
         {
-            var nodeMenu = ScriptableObject.CreateInstance<NodeMenuWindow>();
-            nodeMenu.Initialize("Nodes", this);
-
-            BuildNodeMenu(nodeMenu);
-
-            var multiLayereEntryCount = 0;
-            for (int i = 0; i < nodeMenu.entries.Count; i++)
-            {
-                if (nodeMenu.entries[i].Menu.Length > 1)
-                    multiLayereEntryCount++;
-            }
-
-            nodeMenu.entries.QuickSort((a, b) => -(a.Menu.Length.CompareTo(b.Menu.Length)));
-            // 添加边界检查，防止 multiLayereEntryCount 为 0 或等于 entries.Count 时越界
-            if (multiLayereEntryCount > 0)
-                nodeMenu.entries.QuickSort(0, multiLayereEntryCount - 1, (a, b) => String.Compare(a.Path, b.Path, StringComparison.Ordinal));
-            if (multiLayereEntryCount < nodeMenu.entries.Count)
-                nodeMenu.entries.QuickSort(multiLayereEntryCount, nodeMenu.entries.Count - 1, (a, b) => String.Compare(a.Path, b.Path, StringComparison.Ordinal));
-
-            SearchWindow.Open(new SearchWindowContext(c.screenMousePosition), nodeMenu);
+            var window = Context.graphWindow;
+            OpenNodeMenuAt(window.rootVisualElement.LocalToWorld(c.screenMousePosition - window.position.position));
         }
 
         /// <summary> GraphView发生改变时调用 </summary>
@@ -677,11 +679,6 @@ namespace Atom.GraphProcessor.Editors
                         case StickyNoteView stickyNoteView:
                         {
                             newPos[stickyNoteView.ViewModel] = SnapRectPosition(stickyNoteView.GetPosition());
-                            return true;
-                        }
-                        case PlacematView placematView:
-                        {
-                            newPos[placematView.ViewModel] = SnapRectPosition(placematView.GetPosition());
                             return true;
                         }
                         case BaseNodeView nodeView:
@@ -734,10 +731,6 @@ namespace Atom.GraphProcessor.Editors
 
                     this.Context.Do(new MoveElementsCommand(newPos));
                 }
-
-                // 兜底：每次移动结算后确保 placemat 保持在最底层
-                foreach (var placematView in PlacematViews.Values)
-                    placematView.SendToBack();
             }
 
             if (changes.elementsToRemove != null)

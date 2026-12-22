@@ -26,6 +26,7 @@ namespace Atom.GraphProcessor
         public string groupName;
         public InternalVector2Int position;
         public InternalVector2Int size;
+        public bool manualSize;
         public InternalColor backgroundColor = new InternalColor(0.3f, 0.3f, 0.3f, 0.3f);
         public List<long> nodes = new List<long>();
     }

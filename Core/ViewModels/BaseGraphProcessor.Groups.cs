@@ -39,14 +39,17 @@ namespace Atom.GraphProcessor
 
         private void InitGroups()
         {
+            Model.MigratePlacemats();
             this.m_Groups = new Groups();
+            var groupIds = new HashSet<long>();
             var groupedNodeIds = new HashSet<long>();
             
             for (int i = 0; i < Model.groups.Count; i++)
             {
                 var group = Model.groups[i];
-                if (group == null)
+                if (group == null || !groupIds.Add(group.id))
                 {
+                    ReportDiagnostic($"[InvalidGroup] 组为空或 ID 重复，索引 {i}。");
                     Model.groups.RemoveAt(i--);
                     continue;
                 }
@@ -83,6 +86,7 @@ namespace Atom.GraphProcessor
 
         public void AddGroup(GroupProcessor group)
         {
+            GraphEditSession.RequireWrite(this);
             m_Groups.AddGroup(group);
             m_Model.groups.Add(group.Model);
             group.Owner = this;
@@ -91,6 +95,7 @@ namespace Atom.GraphProcessor
 
         public void RemoveGroup(GroupProcessor group)
         {
+            GraphEditSession.RequireWrite(this);
             m_Groups.RemoveGroup(group);
             m_Model.groups.Remove(group.Model);
             m_GraphEvents.Publish(new RemoveGroupEventArgs(group));
@@ -124,8 +129,13 @@ namespace Atom.GraphProcessor
             get { return m_NodeGroupMap; }
         }
 
-        public void AddNodeToGroup(GroupProcessor group, BaseNodeProcessor node)
+        public void AddNodeToGroup(GroupProcessor group, BaseNodeProcessor node) => InsertNode(group, node, group.Model.nodes.Count);
+
+        internal void InsertNode(GroupProcessor group, BaseNodeProcessor node, int index)
         {
+            GraphEditSession.RequireWrite(node.Owner);
+            if (node.Owner == null || group.Owner != node.Owner || !ReferenceEquals(node.Owner.Groups, this))
+                throw new InvalidOperationException("分组和节点必须属于当前图。");
             if (m_NodeGroupMap.TryGetValue(node.ID, out var _group))
             {
                 if (_group == group)
@@ -140,12 +150,14 @@ namespace Atom.GraphProcessor
             }
 
             m_NodeGroupMap[node.ID] = group;
-            group.Model.nodes.Add(node.ID);
+            group.Model.nodes.Insert(index, node.ID);
             group.NotifyNodeAdded(node);
         }
 
         public void RemoveNodeFromGroup(BaseNodeProcessor node)
         {
+            GraphEditSession.RequireWrite(node.Owner);
+            if (!ReferenceEquals(node.Owner?.Groups, this)) throw new InvalidOperationException("节点不属于当前图。");
             if (!m_NodeGroupMap.TryGetValue(node.ID, out var group))
                 return;
 

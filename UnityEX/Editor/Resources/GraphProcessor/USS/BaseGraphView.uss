@@ -1,13 +1,14 @@
 GridBackground {
-    /* 深蓝灰背景，比纯灰更有质感，与节点的蓝灰配色统一 */
-    --grid-background-color: rgb(22, 26, 35);
-    --line-color: rgba(100, 120, 160, 0.06);
-    --thick-line-color: rgba(100, 120, 160, 0.10);
-    --spacing: 30;
-    --thick-lines: 5;
+    --grid-background-color: rgb(25, 28, 33);
+    --line-color: rgba(255, 255, 255, 0.023);
+    --thick-line-color: rgba(255, 255, 255, 0.052);
+    --spacing: 22;
+    --thick-lines: 4;
 }
 
-.scope.group {
-    /*background-image: resource("GraphProcessor/Textures/Wallpaper 4 Desaturated");*/
-    -unity-background-scale-mode: scale-and-crop;
+MiniMap {
+    background-color: rgba(47, 47, 47, 0.96);
+    border-color: rgb(14, 14, 14);
+    border-width: 1px;
+    border-radius: 3px;
 }

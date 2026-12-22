@@ -1,75 +1,43 @@
 #node-border {
-    /* 深蓝灰色节点体，参考 Shader Graph 配色，避免纯黑 */
-    background-color: rgba(30, 35, 45, 0.92);
-    border-radius: 6px;
+    background-color: #292e35;
+    border-radius: 8px;
     border-width: 1px;
-    border-color: rgba(60, 70, 90, 0.8);
+    border-color: #444b54;
 }
 
 #selection-border {
-    border-radius: 7px;
+    border-radius: 9px;
+}
+
+.node:checked #selection-border {
+    border-color: #ffbf5d;
+    border-width: 2px;
 }
 
 #node-border > #title {
-    /* 标题栏：深蓝紫调，与节点体区分，提升层次感 */
-    background-color: rgba(45, 55, 80, 0.95);
-    border-top-left-radius: 6px;
-    border-top-right-radius: 6px;
-    height: 26px;
-}
-
-#node-border > #title > #title-input {
-    align-items: center;
-    height: 100%;
-    width: 25px;
-    padding: 3px;
-}
-
-#node-border > #title > #title-output {
-    align-items: center;
-    height: 100%;
-    width: 25px;
-    padding: 3px;
-}
-
-#node-border > #title > #title-input > .port > #connector {
-    height: 10px;
-    width: 10px;
-}
-
-#node-border > #title > #title-input > .port > #connector > #cap {
-    height: 6px;
-    width: 6px;
-}
-
-#node-border > #title > #title-output > .port > #connector {
-    height: 10px;
-    width: 10px;
-}
-
-#node-border > #title > #title-output > .port > #connector > #cap {
-    height: 6px;
-    width: 6px;
+    background-color: rgb(62, 62, 62);
+    border-top-left-radius: 8px;
+    border-top-right-radius: 8px;
+    height: 38px;
 }
 
 #node-border > #title > #title-icon {
-    width: 12px;
-    height: 12px;
-    margin-left: 5px;
+    width: 17px;
+    height: 17px;
+    margin-left: 10px;
     align-self: center;
     -unity-background-scale-mode: scale-to-fit;
-    visibility: hidden;
     display: none;
 }
 
 #node-border > #title > #title-label {
-    /* 柔和的浅蓝白色，可读性好且不刺眼（替代原来的粉红 #FF6387） */
-    color: rgba(200, 215, 240, 1);
+    color: rgb(227, 227, 227);
+    font-size: 14px;
+    -unity-font-style: bold;
     padding-left: 6px;
     padding-right: 5px;
     margin: 0;
     align-self: center;
-    flex-wrap: Wrap;
     flex-grow: 1;
 }
 
@@ -81,18 +49,13 @@
 #node-border > #contents > #top > #input {
     align-self: flex-start;
     margin-right: 5px;
-    /* 稍浅的深蓝灰，与节点体形成微妙层次 */
-    background-color: rgba(20, 25, 38, 0.35);
-    border-top-right-radius: 10px;
-    border-bottom-right-radius: 10px;
+    background-color: transparent;
 }
 
 #node-border > #contents > #top > #output {
     align-self: flex-start;
     margin-left: 5px;
-    background-color: rgba(20, 25, 38, 0.35);
-    border-top-left-radius: 10px;
-    border-bottom-left-radius: 10px;
+    background-color: transparent;
 }
 
 #node-border > #contents > #controls {
@@ -120,6 +83,61 @@
 }
 
 #divider {
-    /* 柔和的蓝灰分割线，替代原来刺眼的纯橙色 */
-    background-color: rgba(70, 90, 130, 0.9);
+    background-color: rgb(38, 38, 38);
 }
+
+.gp-node { min-width: 168px; overflow: visible; }
+.gp-node #node-border, .gp-node #contents, .gp-node #top, .gp-node #input, .gp-node #output,
+.gp-node #title { overflow: visible; }
+.gp-node #contents { background-color: transparent; padding: 6px 0; }
+.gp-node #top, .gp-node #input, .gp-node #output { margin: 0; padding: 0; }
+.gp-node #output { align-items: flex-end; }
+.gp-node #divider.vertical { display: none; }
+.gp-node #title-label { padding-left: 10px; }
+.gp-node .gp-category { color: #dce2ee; font-size: 11px; margin-right: 11px; -unity-text-align: middle-right; }
+.gp-node:checked #selection-border { border-color: #ffbf5d; border-width: 2px; }
+.gp-node .gp-reference-ping {
+    position: absolute;
+    left: -4px; right: -4px; top: -4px; bottom: -4px;
+    border-radius: 12px;
+    border-width: 3px;
+    border-color: #ffda72;
+    background-color: rgba(255, 207, 86, 0.18);
+}
+
+.bp-card { padding: 0; margin: 0; width: 225px; min-width: 225px; max-width: 225px; border-width: 0; }
+.bp-card #node-border { width: 225px; margin: 0; padding: 0; border-width: 0; border-radius: 9px; background-color: #2b3037; }
+.bp-card #node-border > #title { height: 41px; margin: 0; padding: 0; border-radius: 9px 9px 0 0; overflow: hidden; }
+.bp-card #node-border > #title > #title-label { font-size: 14px; color: white; padding: 0 0 0 9px; }
+.bp-card #node-border > #title > #title-icon { margin-left: 12px; }
+.bp-card #node-border > #contents { padding: 7px 0 10px 0; margin: 0; }
+.bp-card #node-border > #contents > #top { padding: 0; margin: 0; }
+.bp-card #node-border > #contents > #top > #input, .bp-card #node-border > #contents > #top > #output { padding: 0; margin: 0; flex-shrink: 0; flex-grow: 0; }
+.bp-card #node-border > #contents > #top > #output { position: absolute; right: 0; top: 0; }
+.bp-card #divider { display: none; }
+.bp-card #node-border > #contents > #controls { padding: 0; }
+.bp-flow-line { position: absolute; top: 84px; left: 0; right: 0; height: 1px; background-color: rgba(255,255,255,0.05); }
+.bp-curve { height: 54px; background-color: #161b20; border-width: 1px; border-color: #41474f; border-radius: 4px; margin: 7px 15px; }
+
+.bp-card #selection-border { display: none; }
+.bp-card .bp-outline, .bp-card .bp-shadow, .bp-card .bp-halo { position: absolute; left: -1px; top: -1px; bottom: -1px; right: -1px; border-radius: 10px; background-color: #090b0f; }
+.bp-card .bp-shadow { left: -3px; right: -3px; top: 3px; bottom: -6px; background-color: rgba(0,0,0,0.12); border-radius: 12px; }
+.bp-card .bp-halo { background-color: transparent; }
+.bp-card:hover .bp-outline { background-color: #bac4d1; }
+.bp-card:checked .bp-outline { left: -2px; top: -2px; bottom: -2px; right: -2px; border-radius: 11px; background-color: #ffbf5d; }
+.bp-card:checked .bp-halo { left: -5px; top: -5px; bottom: -5px; right: -5px; border-radius: 14px; background-color: rgba(241,163,61,0.08); }
+
+.bp-card .gp-category { margin-right: 12px; color: #dce0e6; }
+.bp-card .bp-body { position: absolute; left: 0; right: 0; top: 41px; bottom: 0; overflow: hidden; border-radius: 0 0 9px 9px; }
+.gp-value-node #node-border > #title { height: 41px; }
+.gp-value-node #node-border > #contents { padding: 7px 0 10px 0; }
+.gp-value-node #node-border > #contents > #top > #input, .gp-value-node #node-border > #contents > #top > #output { margin: 0; padding: 0; flex-shrink: 0; }
+.gp-value-node #node-border > #contents > #top > #output { align-items: flex-end; }
+.gp-value-node #node-border > #contents > #top > #input { align-items: flex-start; }
+.bp-card.gp-value-node { min-width: 196px; width: auto; max-width: none; }
+.bp-card.gp-value-node #node-border { min-width: 196px; width: auto; }
+.bp-card.gp-dynamic-ports { min-width: 225px; width: auto; max-width: none; }
+.bp-card.gp-dynamic-ports #node-border { min-width: 225px; width: auto; }
+.bp-card.gp-dynamic-ports #node-border > #contents > #top > #input { margin-right: 12px; align-items: flex-start; }
+.bp-card.gp-dynamic-ports #node-border > #contents > #top > #output,
+.bp-card.gp-value-node #node-border > #contents > #top > #output { position: relative; flex-grow: 1; align-items: flex-end; }

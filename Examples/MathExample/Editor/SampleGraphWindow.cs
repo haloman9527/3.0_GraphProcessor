@@ -3,9 +3,9 @@
 /***
  *
  *  Title:
- *  
+ *
  *  Description:
- *  
+ *
  *  Date:
  *  Version:
  *  Writer: 半只龙虾人
@@ -19,110 +19,47 @@
 #if UNITY_EDITOR
 using Atom.GraphProcessor;
 using Atom.GraphProcessor.Editors;
-using System.Collections.Generic;
-using Atom;
-using Sirenix.Serialization;
-using UnityEditor;
-using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
+using UnityEditor.UIElements;
 
 [CustomView(typeof(SampleGraph))]
 public class SampleGraphWindow : BaseGraphWindow
 {
-    protected override BaseGraphView NewGraphView()
+    private VisualElement tracePanel;
+
+    protected override BaseGraphView NewGraphView() => new SampleGraphView();
+
+    protected override void BuildToolBar()
     {
-        return new SampleGraphView();
+        base.BuildToolBar();
+        tracePanel = null;
+        ToolbarLeft.Add(new ToolbarButton(ShowTrace) { text = "追踪", tooltip = "运行一次，查看中间值、缓存复用和全部 Log 输出，点击记录定位节点" });
     }
 
-    protected override void OnKeyDownCallback(KeyDownEvent evt)
+    private void ShowTrace()
     {
-        base.OnKeyDownCallback(evt);
-        if (evt.commandKey || evt.ctrlKey)
-        {
-            switch (evt.keyCode)
+        var run = MathWorkflow.Run((SampleGraphProcessor)GraphProcessor, true);
+        tracePanel?.RemoveFromHierarchy();
+        tracePanel = CreateOverlay("MathTrace", "求值快照 · 点击定位", () => tracePanel.RemoveFromHierarchy());
+        var list = new ScrollView();
+        tracePanel.Add(list);
+        foreach (var issue in run.report.issues) list.Add(new Label(issue.message));
+        if (run.trace != null)
+            foreach (var step in run.trace)
             {
-                case KeyCode.D:
-                    Duplicate();
-                    evt.StopImmediatePropagation();
-                    break;
+                var action = step.action == "cache" ? "复用" : step.action == "error" ? "错误" : step.action == "write" ? "写入" : "计算";
+                AddRow(step.node, $"{action}  #{step.node}  {step.port}  = {step.value}");
             }
-        }
-    }
+        if (run.traceTruncated) list.Add(new Label("仅显示前 4096 条记录"));
+        foreach (var output in run.outputs) AddRow(output.node, $"输出  #{output.node}  = {output.value}");
 
-    private void Duplicate()
-    {
-        if (GraphView == null)
-            return;
-        // 收集所有节点，连线
-        Dictionary<long, BaseNode> nodes = new Dictionary<long, BaseNode>();
-        List<BaseConnection> connections = new List<BaseConnection>();
-        List<Group> groups = new List<Group>();
-        foreach (var item in GraphView.selection)
+        void AddRow(string id, string label)
         {
-            switch (item)
-            {
-                case BaseNodeView nodeView:
-                    nodes.Add(nodeView.ViewModel.ID, nodeView.ViewModel.Model);
-                    break;
-                case BaseConnectionView connectionView:
-                    connections.Add(connectionView.ViewModel.Model);
-                    break;
-                case GroupView groupView:
-                    groups.Add(groupView.ViewModel.Model);
-                    break;
-            }
-        }
-
-        var nodesStr = Sirenix.Serialization.SerializationUtility.SerializeValue(nodes, DataFormat.Binary);
-        var connectionsStr = Sirenix.Serialization.SerializationUtility.SerializeValue(connections, DataFormat.Binary);
-        var groupsStr = Sirenix.Serialization.SerializationUtility.SerializeValue(groups, DataFormat.Binary);
-
-        nodes = Sirenix.Serialization.SerializationUtility.DeserializeValue<Dictionary<long, BaseNode>>(nodesStr, DataFormat.Binary);
-        connections = Sirenix.Serialization.SerializationUtility.DeserializeValue<List<BaseConnection>>(connectionsStr, DataFormat.Binary);
-        groups = Sirenix.Serialization.SerializationUtility.DeserializeValue<List<Group>>(groupsStr, DataFormat.Binary);
-
-        var graph = GraphView.ViewModel;
-        var nodeMaps = new Dictionary<long, BaseNodeProcessor>();
-
-        GraphView.ClearSelection();
-
-        foreach (var pair in nodes)
-        {
-            pair.Value.id = GraphProcessorUtil.GenerateId();
-            pair.Value.position += new InternalVector2Int(50, 50);
-            var vm = ViewModelFactory.ProduceViewModel(pair.Value) as BaseNodeProcessor;
-            GraphView.Context.Do(new AddNodeCommand(graph, vm));
-            nodeMaps[pair.Key] = vm;
-            GraphView.AddToSelection(GraphView.NodeViews[vm.ID]);
-        }
-
-        foreach (var connection in connections)
-        {
-            if (nodeMaps.TryGetValue(connection.fromNode, out var from))
-                connection.fromNode = from.ID;
-
-            if (nodeMaps.TryGetValue(connection.toNode, out var to))
-                connection.toNode = to.ID;
-
-            var vm = ViewModelFactory.ProduceViewModel(connection) as BaseConnectionProcessor;
-            GraphView.Context.Do(new ConnectCommand(graph, vm));
-            GraphView.AddToSelection(GraphView.ConnectionViews[vm]);
-        }
-
-        foreach (var group in groups)
-        {
-            for (int i = group.nodes.Count - 1; i >= 0; i--)
-            {
-                if (nodeMaps.TryGetValue(group.nodes[i], out var node))
-                    group.nodes[i] = node.ID;
-                else
-                    group.nodes.RemoveAt(i);
-            }
-
-            group.id = GraphProcessorUtil.GenerateId();
-            GraphView.Context.Do(new AddGroupCommand(graph, group));
-            GraphView.AddToSelection(GraphView.GroupViews[group.id]);
+            var row = CreateNodeLink(GraphTransaction.ParseId(id), "节点已移除，请重新追踪。");
+            row.text = label;
+            row.tooltip = label + " · 单击定位，双击选中";
+            list.Add(row);
         }
     }
 }

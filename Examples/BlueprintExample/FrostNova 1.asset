@@ -1,0 +1,349 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d1f6c525889a40ca94a919197fbddad5, type: 3}
+  m_Name: FrostNova 1
+  m_EditorClassIdentifier: Atom.GraphProcessor::Atom.GraphProcessor.Examples.FrostGraphAsset
+  data:
+    zoom: 0.7041847
+    pan:
+      x: 228
+      y: 43
+    nodes:
+    - rid: 4580484579342418606
+    - rid: 4580484579342418607
+    - rid: 4580484579342418608
+    - rid: 4580484579342418609
+    - rid: 4580484579342418610
+    - rid: 4580484579342418611
+    - rid: 4580484579342418612
+    - rid: 4580484579342418613
+    - rid: 4580484579342418614
+    identities:
+    - id: 1
+      position:
+        x: 16
+        y: 48
+      key: cast
+      version: 1
+    - id: 2
+      position:
+        x: 320
+        y: 48
+      key: query
+      version: 1
+    - id: 3
+      position:
+        x: 27
+        y: 264
+      key: scale
+      version: 1
+    - id: 4
+      position:
+        x: 327
+        y: 299
+      key: falloff
+      version: 1
+    - id: 5
+      position:
+        x: 627
+        y: 55
+      key: damage
+      version: 1
+    - id: 6
+      position:
+        x: 927
+        y: 55
+      key: freeze
+      version: 1
+    - id: 923037554473697280
+      position:
+        x: 320
+        y: 512
+      key: scale
+      version: 1
+    - id: 923038874412777472
+      position:
+        x: 896
+        y: 320
+      key: complex-properties-demo
+      version: 1
+    - id: 923059569372954624
+      position:
+        x: 688
+        y: 448
+      key: demo.dynamic
+      version: 2
+    connections:
+    - rid: 4580484579342418615
+    - rid: 4580484579342418616
+    - rid: 4580484579342418617
+    - rid: 4580484579342418618
+    - rid: 4580484579342418619
+    - rid: 4580484579342418620
+    - rid: 4580484579342418621
+    - rid: 4580484579342418622
+    variables:
+    - id: ec5d4c1fab714918af65c5078cc47020
+      name: "\u65B0\u53D8\u91CF"
+      description: 
+      category: 
+      readOnly: 0
+      exposed: 0
+      scope: 0
+      kind: 0
+      x: 5.2
+      y: 0
+      z: 0
+      w: 1
+      integer: 0
+      boolean: 0
+      text: 
+    groups: []
+    notes: []
+    placemats: []
+  references:
+    version: 2
+    RefIds:
+    - rid: 4580484579342418606
+      type: {class: CastSkill, ns: Atom.GraphProcessor.Examples, asm: Atom.GraphProcessor}
+      data:
+        id: 1
+        position:
+          x: 16
+          y: 48
+        typeKey: cast
+        schemaVersion: 1
+        pins: []
+        mode: "\u7ACB\u5373\u65BD\u653E"
+        cooldown: 10.75
+        windup: 0.3
+    - rid: 4580484579342418607
+      type: {class: QueryArea, ns: Atom.GraphProcessor.Examples, asm: Atom.GraphProcessor}
+      data:
+        id: 2
+        position:
+          x: 320
+          y: 48
+        typeKey: query
+        schemaVersion: 1
+        pins: []
+        filter: "\u4EC5\u654C\u65B9"
+        radius: 6
+        excludeSelf: 1
+        limit: 8
+    - rid: 4580484579342418608
+      type: {class: SkillScale, ns: Atom.GraphProcessor.Examples, asm: Atom.GraphProcessor}
+      data:
+        id: 3
+        position:
+          x: 27
+          y: 264
+        typeKey: scale
+        schemaVersion: 1
+        pins: []
+        source: "\u6280\u80FD\u914D\u7F6E"
+        amount: 120
+        growth: 1.2
+    - rid: 4580484579342418609
+      type: {class: DistanceFalloff, ns: Atom.GraphProcessor.Examples, asm: Atom.GraphProcessor}
+      data:
+        id: 4
+        position:
+          x: 327
+          y: 299
+        typeKey: falloff
+        schemaVersion: 1
+        pins: []
+        curve: "\u5E73\u6ED1\u8870\u51CF"
+        minimum: 0.5
+        range: 10
+    - rid: 4580484579342418610
+      type: {class: ApplyDamage, ns: Atom.GraphProcessor.Examples, asm: Atom.GraphProcessor}
+      data:
+        id: 5
+        position:
+          x: 627
+          y: 55
+        typeKey: damage
+        schemaVersion: 1
+        pins: []
+        resist: "\u5E38\u89C4\u6297\u6027"
+        amount: 100
+        criticalMultiplier: 1.5
+        cap: 1000
+        element: "\u51B0\u971C"
+        critical: 1
+    - rid: 4580484579342418611
+      type: {class: FreezeTarget, ns: Atom.GraphProcessor.Examples, asm: Atom.GraphProcessor}
+      data:
+        id: 6
+        position:
+          x: 927
+          y: 55
+        typeKey: freeze
+        schemaVersion: 1
+        pins: []
+        policy: "\u5237\u65B0\u65F6\u95F4"
+        duration: 2.5
+        stack: 0
+        maxStacks: 3
+    - rid: 4580484579342418612
+      type: {class: SkillScale, ns: Atom.GraphProcessor.Examples, asm: Atom.GraphProcessor}
+      data:
+        id: 923037554473697280
+        position:
+          x: 320
+          y: 512
+        typeKey: scale
+        schemaVersion: 1
+        pins: []
+        source: "\u6280\u80FD\u914D\u7F6E"
+        amount: 120
+        growth: 1.2
+    - rid: 4580484579342418613
+      type: {class: ComplexPropertyDemoNode, ns: Atom.GraphProcessor.Examples, asm: Atom.GraphProcessor}
+      data:
+        id: 923038874412777472
+        position:
+          x: 896
+          y: 320
+        typeKey: complex-properties-demo
+        schemaVersion: 1
+        pins: []
+        targeting:
+          radius: 6
+          offset: {x: 0, y: 2.28, z: 0}
+          excludeCaster: 1
+          damage:
+            minimum: 213
+            maximum: 120
+        limits:
+          minimum: 10
+          maximum: 200
+        levels: 640000007d000000a0000000c8000000
+        stages:
+        - name: "\u521D\u6B21\u547D\u4E2D"
+          delay: 0
+          multiplier: 1
+        - name: "\u971C\u51BB\u56DE\u54CD"
+          delay: 0.6
+          multiplier: 0.5
+        onHit:
+          effects:
+          - rid: 4580484579342418623
+          - rid: 4580484579342418624
+        falloff:
+          serializedVersion: 2
+          m_Curve:
+          - serializedVersion: 3
+            time: 0
+            value: 1
+            inSlope: 0
+            outSlope: 0
+            tangentMode: 0
+            weightedMode: 0
+            inWeight: 0
+            outWeight: 0
+          - serializedVersion: 3
+            time: 1
+            value: 0.2
+            inSlope: 0
+            outSlope: 0
+            tangentMode: 0
+            weightedMode: 0
+            inWeight: 0
+            outWeight: 0
+          m_PreInfinity: 2
+          m_PostInfinity: 2
+          m_RotationOrder: 4
+        tint: {r: 0.35, g: 0.78, b: 1, a: 1}
+        scale: {x: 1, y: 1, z: 1}
+    - rid: 4580484579342418614
+      type: {class: DynamicPortDemo, ns: Atom.GraphProcessor.Examples, asm: Atom.GraphProcessor}
+      data:
+        id: 923059569372954624
+        position:
+          x: 688
+          y: 448
+        typeKey: demo.dynamic
+        schemaVersion: 2
+        pins: []
+        useLimit: 1
+        limit: 4.8
+    - rid: 4580484579342418615
+      type: {class: BaseConnection, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
+      data:
+        fromNode: 1
+        fromPort: "\u89E6\u53D1"
+        toNode: 2
+        toPort: "\u6267\u884C"
+    - rid: 4580484579342418616
+      type: {class: BaseConnection, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
+      data:
+        fromNode: 1
+        fromPort: "\u4E2D\u5FC3\u70B9"
+        toNode: 2
+        toPort: "\u4E2D\u5FC3\u70B9"
+    - rid: 4580484579342418617
+      type: {class: BaseConnection, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
+      data:
+        fromNode: 2
+        fromPort: "\u5B8C\u6210"
+        toNode: 5
+        toPort: "\u6267\u884C"
+    - rid: 4580484579342418618
+      type: {class: BaseConnection, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
+      data:
+        fromNode: 2
+        fromPort: "\u76EE\u6807\u7EC4"
+        toNode: 5
+        toPort: "\u76EE\u6807"
+    - rid: 4580484579342418619
+      type: {class: BaseConnection, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
+      data:
+        fromNode: 3
+        fromPort: "\u6570\u503C"
+        toNode: 4
+        toPort: "\u57FA\u7840\u503C"
+    - rid: 4580484579342418620
+      type: {class: BaseConnection, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
+      data:
+        fromNode: 4
+        fromPort: "\u7ED3\u679C"
+        toNode: 5
+        toPort: "\u4F24\u5BB3\u91CF"
+    - rid: 4580484579342418621
+      type: {class: BaseConnection, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
+      data:
+        fromNode: 5
+        fromPort: "\u5B8C\u6210"
+        toNode: 6
+        toPort: "\u6267\u884C"
+    - rid: 4580484579342418622
+      type: {class: BaseConnection, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
+      data:
+        fromNode: 5
+        fromPort: "\u547D\u4E2D\u7EC4"
+        toNode: 6
+        toPort: "\u76EE\u6807"
+    - rid: 4580484579342418623
+      type: {class: ComplexPropertyDemoNode/Slow, ns: Atom.GraphProcessor.Examples,
+        asm: Atom.GraphProcessor}
+      data:
+        duration: 2
+        ratio: 0.35
+    - rid: 4580484579342418624
+      type: {class: ComplexPropertyDemoNode/Shield, ns: Atom.GraphProcessor.Examples,
+        asm: Atom.GraphProcessor}
+      data:
+        duration: 5
+        absorption: 150

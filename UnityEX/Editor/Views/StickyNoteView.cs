@@ -47,20 +47,21 @@ namespace Atom.GraphProcessor.Editors
 
         private void OnChanged(StickyNoteChangeEvent evt)
         {
+            var model = ViewModel;
             switch (evt.change)
             {
                 case StickyNoteChange.Title:
                 {
-                    var oldTitle = ViewModel.Title;
+                    var oldTitle = model.Title;
                     var newTitle = this.title;
-                    Owner.Context.Do(() => { ViewModel.Title = newTitle; }, () => { ViewModel.Title = oldTitle; });
+                    Owner.Context.Do(() => { model.Title = newTitle; }, () => { model.Title = oldTitle; });
                     break;
                 }
                 case StickyNoteChange.Contents:
                 {
-                    var oldContent = ViewModel.Content;
+                    var oldContent = model.Content;
                     var newContent = this.contents;
-                    Owner.Context.Do(() => { ViewModel.Content = newContent; }, () => { ViewModel.Content = oldContent; });
+                    Owner.Context.Do(() => { model.Content = newContent; }, () => { model.Content = oldContent; });
                     break;
                 }
                 case StickyNoteChange.Theme:
@@ -69,19 +70,19 @@ namespace Atom.GraphProcessor.Editors
                     break;
                 case StickyNoteChange.Position:
                 {
-                    var oldPosition = ViewModel.Position;
-                    var oldSize = ViewModel.Size;
+                    var oldPosition = model.Position;
+                    var oldSize = model.Size;
                     // 直接获取当前位置，不使用 ExecuteLater 避免竞态条件
                     var newPosition = GetPosition().position.ToInternalVector2Int();
                     var newSize = GetPosition().size.ToInternalVector2Int();
                     Owner.Context.Do(() =>
                     {
-                        ViewModel.Position = newPosition;
-                        ViewModel.Size = newSize;
+                        model.Position = newPosition;
+                        model.Size = newSize;
                     }, () =>
                     {
-                        ViewModel.Position = oldPosition;
-                        ViewModel.Size = oldSize;
+                        model.Position = oldPosition;
+                        model.Size = oldSize;
                     });
                     break;
                 }

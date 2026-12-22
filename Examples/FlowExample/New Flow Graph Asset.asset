@@ -13,28 +13,29 @@ MonoBehaviour:
   m_Name: New Flow Graph Asset
   m_EditorClassIdentifier: 
   data:
-    zoom: 1.3225
+    zoom: 1
     pan:
-      x: 380
-      y: 28
+      x: 279
+      y: 117
     nodes:
-    - rid: 6279154847130583314
-    - rid: 6279154847130583315
-    - rid: 6279154847130583316
-    - rid: 6279154847130583317
-    - rid: 6279154847130583318
+    - rid: 4580484558676295877
+    - rid: 4580484558676295878
+    - rid: 4580484558676295879
+    - rid: 4580484558676295880
+    - rid: 4580484558676295881
     connections:
-    - rid: 6279154847130583319
-    - rid: 6279154847130583320
-    - rid: 6279154847130583321
-    - rid: 6279154847130583322
+    - rid: 4580484558676295882
+    - rid: 4580484558676295883
+    - rid: 4580484558676295884
+    - rid: 4580484558676295885
     groups: []
     notes: []
+    placemats: []
     startNodeID: 0
   references:
     version: 2
     RefIds:
-    - rid: 6279154847130583314
+    - rid: 4580484558676295877
       type: {class: BTStartNode, ns: , asm: Atom.GraphProcessor}
       data:
         id: 0
@@ -43,17 +44,17 @@ MonoBehaviour:
           y: 80
         comment: 
         CD: 0
-    - rid: 6279154847130583315
+    - rid: 4580484558676295878
       type: {class: BTMotionNode, ns: , asm: Atom.GraphProcessor}
       data:
         id: 777079884584321024
         position:
           x: 320
           y: 80
-        comment: 
+        comment: "\u504F\u504F\u4F60\u7684\u5440"
         configmotionName: 
         resPath: 
-    - rid: 6279154847130583316
+    - rid: 4580484558676295879
       type: {class: BTMotionNode, ns: , asm: Atom.GraphProcessor}
       data:
         id: 777079891970490368
@@ -63,7 +64,7 @@ MonoBehaviour:
         comment: 
         configmotionName: 
         resPath: 
-    - rid: 6279154847130583317
+    - rid: 4580484558676295880
       type: {class: BTMotionNode, ns: , asm: Atom.GraphProcessor}
       data:
         id: 777079892570275840
@@ -73,38 +74,38 @@ MonoBehaviour:
         comment: 
         configmotionName: 
         resPath: 
-    - rid: 6279154847130583318
+    - rid: 4580484558676295881
       type: {class: BTMotionNode, ns: , asm: Atom.GraphProcessor}
       data:
         id: 777079893178449920
         position:
-          x: 659
-          y: 193
+          x: 640
+          y: 178
         comment: 
         configmotionName: 
         resPath: 
-    - rid: 6279154847130583319
+    - rid: 4580484558676295882
       type: {class: BaseConnection, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
       data:
         fromNode: 777079891970490368
         fromPort: Flow-Out
         toNode: 777079892570275840
         toPort: Flow-In
-    - rid: 6279154847130583320
+    - rid: 4580484558676295883
       type: {class: BaseConnection, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
       data:
         fromNode: 777079892570275840
         fromPort: Flow-Out
         toNode: 777079893178449920
         toPort: Flow-In
-    - rid: 6279154847130583321
+    - rid: 4580484558676295884
       type: {class: BaseConnection, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
       data:
         fromNode: 0
         fromPort: Flow-Out
         toNode: 777079884584321024
         toPort: Flow-In
-    - rid: 6279154847130583322
+    - rid: 4580484558676295885
       type: {class: BaseConnection, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
       data:
         fromNode: 777079884584321024

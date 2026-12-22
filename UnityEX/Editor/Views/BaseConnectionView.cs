@@ -22,7 +22,7 @@ namespace Atom.GraphProcessor.Editors
     {
         protected override EdgeControl CreateEdgeControl()
         {
-            return new BetterEdgeControl(this);
+            return new BlueprintWire(this);
         }
 
         protected virtual void BindProperties() { }

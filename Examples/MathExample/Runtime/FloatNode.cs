@@ -18,13 +18,23 @@
 
 using Atom;
 using Atom.GraphProcessor;
-using UnityEngine;
 
-[NodeTooltip("浮点数节点")]
-[NodeMenu("Float")]
+[System.Serializable]
 public class FloatNode : BaseNode
 {
     public float num;
+}
+
+public sealed class FloatNodeDefinition : NodeDefinition<FloatNode>
+{
+    protected override void Define(NodeBuilder<FloatNode> node)
+    {
+        node.Key(nameof(FloatNode)).Menu("Float").Category("常量").Icon("number").Color(.88f, .56f, .21f)
+            .Keywords("浮点数", "fds", "常量", "数值", "constant", "math", "数学")
+            .Tooltip("输出一个浮点常量。可在输出端口旁直接输入或拖动调值。")
+            .ConstantOutput(n => n.num, label: "Value", parameter: "value", parameterLabel: "数值",
+                configure: p => p.Step(.05).Tooltip("左右拖动调值，Shift 加速，Esc 取消"));
+    }
 }
 
 [ViewModel(typeof(FloatNode))]
@@ -38,11 +48,7 @@ public class FloatNodeProcessor : BaseNodeProcessor, IGetPortValue, IGetPortValu
         set => SetFieldValue(ref TModel.num, value, nameof(FloatNode.num));
     }
 
-    public FloatNodeProcessor(FloatNode model) : base(model)
-    {
-        TModel = model;
-        AddPort(new PortProcessor(ConstValues.FLOW_OUT_PORT_NAME, BasePort.Direction.Right, BasePort.Capacity.Multi, typeof(object)));
-    }
+    public FloatNodeProcessor(FloatNode model) : base(model, MathWorkflow.Registry.Find(typeof(FloatNode))) => TModel = model;
 
     public object GetValue(string port)
     {

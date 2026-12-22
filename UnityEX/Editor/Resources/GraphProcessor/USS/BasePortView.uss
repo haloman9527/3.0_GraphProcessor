@@ -1,120 +1,67 @@
-.port {
-    flex-direction: row;
-    align-items: center;
-    padding-left: 5px;
-    padding-right: 5px;
-    /* 暖金黄色端口，保留原有色调但稍微柔和 */
-    --port-color: rgba(255, 185, 50, 1);
+.port { --port-color: #71bcff; align-items: center; overflow: visible; }
+.port.gp-horizontal { height: 33px; padding: 0; margin: 0; flex-shrink: 0; }
+.port.gp-horizontal.gp-in { flex-direction: row; margin-left: -12px; }
+.port.gp-horizontal.gp-out { flex-direction: row-reverse; margin-right: -12px; }
+.port.gp-horizontal > #connector { width: 22px; height: 22px; margin: 0; padding: 0; flex-shrink: 0; align-items: center; justify-content: center; border-width: 0; background-color: transparent; }
+.port.gp-horizontal > #connector > #cap, .port.gp-horizontal > #connector > #connectorCap { display: none; }
+.port.gp-horizontal > #connector > #cap-icon-bg { position: absolute; width: 13px; height: 13px; border-radius: 8px; border-width: 2px; background-color: #23282f; }
+.port.gp-exec > #connector > #cap-icon-bg { display: none; }
+.port.gp-exec > #connector > .gp-exec-arrow {
+    position: absolute;
+    width: 14px;
+    height: 14px;
+    left: 50%;
+    top: 50%;
+    translate: -50% -50%;
+    background-image: url("../Textures/ExecutionArrow.png");
+    -unity-background-image-tint-color: #a0a9b7;
 }
+.port.gp-exec.gp-connected > #connector > .gp-exec-arrow,
+.port.gp-exec:hover > #connector > .gp-exec-arrow { -unity-background-image-tint-color: #f4f5f8; }
+.port.gp-horizontal > #type { font-size: 12px; color: #dce2eb; margin: 0 6px; padding: 0; }
+.port.gp-horizontal > .port-icon { display: none; }
+.port.gp-horizontal:hover > #connector, .port.port-compatible > #connector, .port.port-source > #connector { background-color: rgba(124,214,255,0.22); border-radius: 12px; }
+.port.port-source > #connector { background-color: rgba(255,194,95,0.34); }
+.port.port-Single, .port.port-Double, .port.port-Int32 { --port-color: #77e3a6; }
+.port.port-Boolean { --port-color: #ff606b; }
+.port.port-String { --port-color: #7cdbd8; }
+.port.port-Vector3 { --port-color: #f6cc64; }
+.port.vertical { height: 15px; }
+.port .gp-inline, .port .gp-source { width: 82px; height: 23px; min-width: 0; margin: 0 5px; flex-shrink: 0; }
+.port .gp-inline .unity-base-field__input { min-width: 0; margin: 0; padding: 1px 4px; }
+.port .gp-source { color: #9ee6bf; font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
 
-.port > #type {
-    /* 浅蓝白色端口类型标签，与节点标题色呼应 */
-    color: rgba(180, 200, 230, 1);
-}
+.bp-card .port.gp-horizontal { height: 35px; align-self: flex-start; }
+.port.gp-horizontal.gp-exec { height: 37px; margin-bottom: 4px; }
+.bp-card .port.gp-horizontal.gp-in { margin-left: -11px; }
+.bp-card .port.gp-horizontal.gp-out { margin-right: -11px; align-self: flex-end; }
+.bp-card .port.gp-horizontal > #type { color: #e4e7ed; font-size: 13px; margin: 0 6px 0 12px; }
+.bp-card .port.gp-horizontal.gp-out > #type { margin: 0 11px 0 0; }
+.bp-card .port .gp-inline { width: 92px; height: 26px; margin: 0 0 0 4px; }
+.bp-card .port .gp-source { margin-left: 6px; border-color: #38504a; color: #a1e5bd; background-color: #2e3d3c; height: 23px; width: 79px; }
+.bp-card .port .gp-inline .unity-base-field__input { height: 26px; }
+.port.port-Single { --port-color: #80e9a8; }
+.port.port-Targets { --port-color: #62bcff; }
+.port.port-Boolean { --port-color: #fa666e; }
+.port.port-Vector3 { --port-color: #f4ce68; }
+.port.port-String { --port-color: #85dcd8; }
 
-.port.vertical {
-    height: 15px;
-}
+.port .gp-source { flex-direction: row; align-items: center; justify-content: center; padding: 0 4px; }
+.port .gp-source Label { padding: 0; margin: 0 0 0 5px; font-size: 11px; color: #a1e5bd; overflow: hidden; text-overflow: ellipsis; }
+.port .gp-inline.atom-number .unity-base-field__input { padding-left: 24px; font-size: 13px; }
+.port.gp-exec > #type { translate: 0 -2px; }
+.port.gp-exec { --port-color: #f4f5f8; }
+.bp-card .port.gp-horizontal > #type { color: #f3f6ff; }
+.gp-value-node .port.gp-horizontal { height: 35px; }
+.gp-value-node .port.gp-horizontal > #type { font-size: 13px; margin: 0 6px 0 12px; }
+.gp-value-node .port.gp-horizontal.gp-out > #type { margin: 0 11px 0 6px; }
+.gp-value-node .port.gp-horizontal.gp-out { align-self: flex-end; }
+.gp-value-node .port .gp-inline { width: 92px; height: 26px; margin: 0 6px; }
+.gp-value-node .port .gp-inline .unity-base-field__input { height: 26px; }
+.gp-value-node .port .gp-source { width: 92px; height: 23px; border-color: #38504a; background-color: #2e3d3c; margin: 0 6px; }
+.gp-value-node .port.gp-out .gp-inline { margin-left: 19px; }
+.port .gp-result { width: 65px; margin: 0 12px 0 4px; padding: 0 5px; overflow: hidden; text-overflow: ellipsis; -unity-text-align: middle-right; }
 
-.port.port-compatible > #connector {
-    border-color: rgba(100, 220, 170, 0.95);
-    box-shadow: 0 0 0 1px rgba(100, 220, 170, 0.35);
-}
-
-.port.port-compatible > #connector > #cap {
-    background-color: rgba(100, 220, 170, 1);
-}
-
-.port.port-source > #connector {
-    border-color: rgba(255, 205, 85, 1);
-    box-shadow: 0 0 0 1px rgba(255, 205, 85, 0.45);
-}
-
-#input > .port.capacity-Single > #connector.connectorBox {
-    border-radius: 1px;
-}
-
-#input > .port.capacity-Multi > #connector.connectorBox {
-    border-radius: 8px;
-}
-
-#input > .port.capacity-Single > #connector.connectorBox > #cap.connectorCap {
-    border-radius: 0px;
-}
-
-#input > .port.capacity-Multi > #connector.connectorBox > #cap.connectorCap {
-    border-radius: 4px;
-}
-
-#output > .port.capacity-Single > #connector.connectorBox {
-    border-radius: 1px;
-}
-
-#output > .port.capacity-Multi > #connector.connectorBox {
-    border-radius: 8px;
-}
-
-#output > .port.capacity-Single > #connector.connectorBox > #cap.connectorCap {
-    border-radius: 0px;
-}
-
-#output > .port.capacity-Multi > #connector.connectorBox > #cap.connectorCap {
-    border-radius: 4px;
-}
-
-#title-output > .port {
-    /* 柔和的冰蓝色，替代刺眼的纯青 #00FFFF */
-    --port-color: rgba(80, 190, 230, 1);
-}
-
-#title-input > .port {
-    --port-color: rgba(80, 190, 230, 1);
-}
-
-#title-input > .port > #type {
-    display: none;
-}
-
-#title-output > .port > #type {
-    display: none;
-}
-
-#title-input > .port > #connector {
-    border-top-left-radius: 0px;
-    border-bottom-left-radius: 0px;
-}
-
-#title-output > .port > #connector {
-    border-top-left-radius: 0px;
-    border-bottom-left-radius: 0px;
-}
-
-#title-input > .port > #connector > #cap {
-    border-top-left-radius: 0px;
-    border-bottom-left-radius: 0px;
-}
-
-#title-output > .port > #connector > #cap {
-    border-top-left-radius: 0px;
-    border-bottom-left-radius: 0px;
-}
-
-/*#title-input > .port.rl > #connector {*/
-/*    border-top-right-radius: 0px;*/
-/*    border-bottom-right-radius: 0px;*/
-/*}*/
-
-/*#title-output > .port.rl > #connector {*/
-/*    border-top-right-radius: 0px;*/
-/*    border-bottom-right-radius: 0px;*/
-/*}*/
-
-/*#title-input > .port.rl > #connector > #cap {*/
-/*    border-top-right-radius: 0px;*/
-/*    border-bottom-right-radius: 0px;*/
-/*}*/
-
-/*#title-output > .port.rl > #connector > #cap {*/
-/*    border-top-right-radius: 0px;*/
-/*    border-bottom-right-radius: 0px;*/
-/*}*/
+.port.port-Vector2 { --port-color: #e6ad66; }
+.port.port-Vector4 { --port-color: #f1de88; }
+.port.port-Color { --port-color: #d5a6f6; }

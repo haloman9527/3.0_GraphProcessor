@@ -1,0 +1,218 @@
+using System;
+using UnityEngine;
+namespace Atom.GraphProcessor.Examples
+{
+    [CreateAssetMenu(menuName = "Atom/Graph/冰霜新星", fileName = "冰霜新星")]
+    public sealed class FrostGraphAsset : ScriptableObject, IGraphAsset
+    {
+        [SerializeField] private FrostGraph data = FrostGraph.Example();
+        public Type GraphType => typeof(FrostGraph);
+        public BaseGraph LoadGraph() => data;
+        public void SaveGraph(BaseGraph graph) => data = (FrostGraph)graph;
+    }
+
+    [Serializable]
+    public sealed class FrostGraph : BaseGraph
+    {
+        public static FrostGraph Example()
+        {
+            var graph = new FrostGraph { zoom = .85f };
+            void Place(BaseNode node, int x, int y)
+            {
+                node.id = graph.nodes.Count + 1;
+                node.position = new InternalVector2Int(x, y);
+                graph.nodes.Add(node);
+            }
+            void Wire(long from, string output, long to, string input) => graph.connections.Add(
+                new BaseConnection { fromNode = from, fromPort = output, toNode = to, toPort = input });
+            Place(new CastSkill(), 27, 74);
+            Place(new QueryArea(), 307, 55);
+            Place(new SkillScale(), 29, 408);
+            Place(new DistanceFalloff(), 307, 364);
+            Place(new ApplyDamage(), 596, 79);
+            Place(new FreezeTarget(), 886, 114);
+            Wire(1, "触发", 2, "执行");
+            Wire(1, "中心点", 2, "中心点");
+            Wire(2, "完成", 5, "执行");
+            Wire(2, "目标组", 5, "目标");
+            Wire(3, "数值", 4, "基础值");
+            Wire(4, "结果", 5, "伤害量");
+            Wire(5, "完成", 6, "执行");
+            Wire(5, "命中组", 6, "目标");
+            return graph;
+        }
+    }
+
+    [Serializable]
+    public sealed class DynamicPortDemo : BaseNode
+    {
+        public bool useLimit = true;
+        public float limit = 100;
+    }
+
+    public sealed class DynamicPortDemoDefinition : NodeDefinition<DynamicPortDemo>
+    {
+        protected override void Define(NodeBuilder<DynamicPortDemo> node) => node.Key("demo.dynamic")
+            .Menu("测试/动态端口测试").Category("测试").Icon("config").Color(.25f, .57f, .73f).Keywords("通配", "动态", "Wildcard")
+            .Tooltip("开启限幅后可接入上限。A、B 与结果共用数据类型。下方可增加数值输入和执行分支。")
+            .FormerKey("demo.pins").Version(2).Migrate(1, 2, m => { if (!m.Has("useLimit")) m.Set("useLimit", true); })
+            .Input("启用限幅", n => n.useLimit, "启用限幅").Input("上限", n => n.limit, "上限").When(n => n.useLimit)
+            .ParameterAlias("max", "limit").PortAlias("最大值", "上限")
+            .WildcardInput("A").WildcardInput("B").WildcardOutput("结果")
+            .VariableInputs<float>("value", "数值").VariableOutputs<ExecutionSignal>("branch", "分支");
+    }
+
+    [Serializable]
+    public sealed class CastSkill : BaseNode { public string mode = "立即施放"; public float cooldown = 8, windup = .3f; }
+    [Serializable]
+    public sealed class QueryArea : BaseNode { public string filter = "仅敌方"; public float radius = 6; public bool excludeSelf = true; public int limit = 8; }
+    [Serializable]
+    public sealed class SkillScale : BaseNode { public string source = "技能配置"; public float amount = 120, growth = 1.2f; }
+    [Serializable]
+    public sealed class DistanceFalloff : BaseNode { public string curve = "平滑衰减"; public float minimum = .4f, range = 10; }
+    [Serializable]
+    public sealed class ApplyDamage : BaseNode
+    {
+        public string resist = "常规抗性";
+        public float amount = 100, criticalMultiplier = 1.5f, cap = 1000;
+        public string element = "冰霜";
+        public bool critical = true;
+    }
+    [Serializable]
+    public sealed class FreezeTarget : BaseNode { public string policy = "刷新时间"; public float duration = 2.5f; public bool stack; public int maxStacks = 3; }
+
+    [Serializable]
+    public sealed class DictionaryDemoNode : BaseNode
+    {
+        public Atom.Unity.SerializableDictionary<string, int> damage = new Atom.Unity.SerializableDictionary<string, int>
+        {
+            ["冰霜"] = 120, ["火焰"] = 80, ["雷电"] = 60
+        };
+
+        // 保留普通字典作为绘制和持久化对照。
+        public System.Collections.Generic.Dictionary<string, int> damage1 = new System.Collections.Generic.Dictionary<string, int>
+        {
+            ["冰霜"] = 120, ["火焰"] = 80, ["雷电"] = 60
+        };
+    }
+
+    [ViewModel(typeof(FrostGraph))]
+    public sealed class FrostGraphProcessor : BaseGraphProcessor, IGraphProfile, IGraphExporter, IBlueprintDocument
+    {
+        public FrostGraphProcessor(FrostGraph graph) : base(graph) { }
+        public string Kind => "frost";
+        public string DisplayName => "冰霜新星";
+        public string Subtitle => "Frost Nova";
+        public string Breadcrumb => "技能库　/　冰霜新星　/　";
+        public string TabIcon => "ice";
+        public long InitialSelection => 5;
+        public BaseGraph CreateExample() => FrostGraph.Example();
+        public string[] Options(string name) => name switch
+        {
+            "element" => new[] { "冰霜", "火焰", "雷电", "物理" },
+            "mode" => new[] { "立即施放", "引导施放" },
+            "filter" => new[] { "仅敌方", "所有单位", "仅友方" },
+            "source" => new[] { "角色属性", "技能配置", "固定倍率" },
+            "curve" => new[] { "平滑衰减", "线性衰减", "恒定" },
+            "resist" => new[] { "常规抗性", "无视抗性", "仅护盾" },
+            "policy" => new[] { "刷新时间", "叠加时长", "取较大值" },
+            _ => null
+        };
+        public GraphNodeRegistry Registry => Definitions;
+        public GraphReport Validate(bool includeTopology) => GraphWorkflow.Inspect(this, includeTopology);
+        public object ExportDocument() => GraphDocument.Export(this, this);
+        private static readonly GraphNodeRegistry Definitions = new GraphNodeRegistry()
+            .Register<CastSkillDefinition>()
+            .Register<QueryAreaDefinition>()
+            .Register<SkillScaleDefinition>()
+            .Register<DistanceFalloffDefinition>()
+            .Register<ApplyDamageDefinition>()
+            .Register<FreezeTargetDefinition>()
+            .Register<ComplexPropertyDemoDefinition>()
+            .Register<DynamicPortDemoDefinition>()
+            .Register<DictionaryDemoNodeDefinition>();
+    }
+
+    // 目标组与普通数据、执行信号分开，示例仅描述技能图的编辑结构。
+    internal sealed class Targets { }
+
+    public sealed class CastSkillDefinition : NodeDefinition<CastSkill>
+    {
+        protected override void Define(NodeBuilder<CastSkill> node) => node.Key("cast")
+            .Menu("事件/施放技能").Category("事件").Icon("bolt").Color(.91f, .26f, .32f)
+            .Keywords("sfjn", "cast", "释放", "冷却").Tooltip("定义技能的施放方式、前摇和冷却时间，向后续节点传递触发信号和中心点。")
+            .ExecutionOutput("触发").DataOutput<Vector3>("中心点")
+            .Input("冷却时间", n => n.cooldown, configure: p => p.Tooltip("两次施放之间的间隔，单位为秒"))
+            .Property(n => n.mode, label: "施放模式")
+            .Property(n => n.windup, label: "前摇 / 秒");
+    }
+
+    public sealed class QueryAreaDefinition : NodeDefinition<QueryArea>
+    {
+        protected override void Define(NodeBuilder<QueryArea> node) => node.Key("query")
+            .Menu("函数/范围查询").Category("函数").Icon("target").Color(.22f, .53f, .86f)
+            .Keywords("fwcx", "范围", "area", "query", "半径").Tooltip("以中心点为圆心，按半径、阵营和数量上限筛选目标，输出目标组。")
+            .ExecutionInput("执行").ExecutionOutput("完成")
+            .RequiredInput<Vector3>("中心点").DataOutput<Targets>("目标组")
+            .Input("半径", n => n.radius, configure: p => p.Tooltip("从中心点到查询边界的距离"))
+            .Input("排除自身", n => n.excludeSelf)
+            .Property(n => n.filter, label: "筛选规则")
+            .Property(n => n.limit, label: "目标上限");
+    }
+
+    public sealed class SkillScaleDefinition : NodeDefinition<SkillScale>
+    {
+        protected override void Define(NodeBuilder<SkillScale> node) => node.Key("scale")
+            .Menu("变量/技能系数").Category("变量").Icon("number").Color(.88f, .56f, .21f)
+            .Keywords("jnxs", "scale", "系数", "成长").Tooltip("设置基础值、来源策略和成长倍率，为后续伤害计算提供数值。")
+            .DataOutput<float>("数值")
+            .Input("基础值", n => n.amount, configure: p => p.Tooltip("应用成长倍率之前的数值"))
+            .Property(n => n.source, label: "来源策略")
+            .Property(n => n.growth, label: "成长倍率");
+    }
+
+    public sealed class DistanceFalloffDefinition : NodeDefinition<DistanceFalloff>
+    {
+        protected override void Define(NodeBuilder<DistanceFalloff> node) => node.Key("falloff")
+            .Menu("计算/距离衰减").Category("纯函数").Icon("curve").Color(.21f, .64f, .44f)
+            .Keywords("jlsj", "falloff", "curve", "衰减").Tooltip("按距离和曲线调整基础值。下限倍率决定最远处保留的比例。")
+            .RequiredInput<float>("基础值").DataOutput<float>("结果")
+            .Input("下限倍率", n => n.minimum, configure: p => p.Tooltip("衰减后保留的最低倍率"))
+            .Property(n => n.curve, label: "曲线类型")
+            .Property(n => n.range, label: "影响距离");
+    }
+
+    public sealed class ApplyDamageDefinition : NodeDefinition<ApplyDamage>
+    {
+        protected override void Define(NodeBuilder<ApplyDamage> node) => node.Key("damage")
+            .Menu("函数/造成伤害").Category("函数").Icon("damage").Color(.22f, .53f, .86f)
+            .Keywords("zcsh", "sh", "damage", "暴击", "抗性").Tooltip("配置对目标组造成的伤害、元素和暴击规则。命中组可传给后续状态节点。")
+            .ExecutionInput("执行").ExecutionOutput("完成")
+            .RequiredInput<Targets>("目标").DataOutput<Targets>("命中组")
+            .Input("伤害量", n => n.amount).Input("伤害类型", n => n.element).Input("允许暴击", n => n.critical)
+            .Property(n => n.criticalMultiplier, label: "暴击倍率",
+                configure: p => p.VisibleWhen(n => n.critical).Step(.01).Tooltip("允许暴击时生效"))
+            .Property(n => n.resist, label: "抗性处理").Property(n => n.cap, label: "伤害上限");
+    }
+
+    public sealed class FreezeTargetDefinition : NodeDefinition<FreezeTarget>
+    {
+        protected override void Define(NodeBuilder<FreezeTarget> node) => node.Key("freeze")
+            .Menu("状态/附加冰冻").Category("状态").Icon("ice").Color(.58f, .38f, .82f)
+            .Keywords("fjbd", "freeze", "冰冻", "叠加").Tooltip("设置目标组的冰冻时长、重复施加规则和叠加层数。")
+            .ExecutionInput("执行").RequiredInput<Targets>("目标")
+            .Input("持续时间", n => n.duration, configure: p => p.Tooltip("单次冰冻持续的秒数"))
+            .Input("可叠加", n => n.stack).Property(n => n.policy, label: "重复施加")
+            .Property(n => n.maxStacks, label: "最大层数",
+                configure: p => p.EnabledWhen(n => n.stack).Tooltip("开启可叠加后编辑"));
+    }
+
+    public sealed class DictionaryDemoNodeDefinition : NodeDefinition<DictionaryDemoNode>
+    {
+        protected override void Define(NodeBuilder<DictionaryDemoNode> node) => node.Key("dictionary-demo")
+            .Menu("测试/字典绘制测试").Category("测试").Icon("config").Color(.24f, .52f, .72f)
+            .Keywords("Dictionary", "测试", "字典", "map").Tooltip("选中后在右侧检查器编辑元素伤害。第一组随资产保存，第二组仅用于对照。")
+            .Property(n => n.damage, label: "元素伤害")
+            .Property(n => n.damage1, label: "普通字典（不保存）");
+    }
+}

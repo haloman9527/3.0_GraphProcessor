@@ -16,29 +16,30 @@
 using Atom;
 using Atom.GraphProcessor;
 
-[NodeTooltip("加法节点")]
-[NodeMenu("Add")]
-public class AddNode : BaseNode { }
+[System.Serializable]
+public class AddNode : BaseNode
+{
+    public float inputA, inputB;
+}
+
+public sealed class AddNodeDefinition : NodeDefinition<AddNode>
+{
+    protected override void Define(NodeBuilder<AddNode> node)
+    {
+        node.Key(nameof(AddNode)).Menu("Add").Category("纯函数").Color(.21f, .64f, .44f)
+            .Icon("plus").Tooltip("计算 A 与 B 的和。未接线时使用对应输入框的默认值。").Keywords("+", "加法", "求和", "jf", "jiafa", "math", "数学")
+            .Input("InputA", n => n.inputA, "A", configure: p => p.Tooltip("第一个加数，接线后使用上游值"))
+            .Input("InputB", n => n.inputB, "B", configure: p => p.Tooltip("第二个加数，接线后使用上游值"))
+            .Output<float>(ConstValues.FLOW_OUT_PORT_NAME, "Result", cache: true);
+    }
+}
 
 [ViewModel(typeof(AddNode))]
 public class AddNodeProcessor : BaseNodeProcessor, IGetPortValue, IGetPortValue<float>
 {
-    public AddNodeProcessor(BaseNode model) : base(model)
-    {
-        AddPort(new PortProcessor("InputA", BasePort.Direction.Left, BasePort.Capacity.Single, typeof(float)));
-        AddPort(new PortProcessor("InputB", BasePort.Direction.Left, BasePort.Capacity.Single, typeof(float)));
-        AddPort(new PortProcessor(ConstValues.FLOW_OUT_PORT_NAME, BasePort.Direction.Right, BasePort.Capacity.Multi, typeof(float))
-        {
-            HideLabel = true
-        });
-    }
+    public AddNodeProcessor(BaseNode model) : base(model, MathWorkflow.Registry.Find(typeof(AddNode))) { }
 
-    public object GetValue(string port)
-    {
-        var inputAValue = Ports["InputA"].GetConnectionValue<float>();
-        var inputBValue = Ports["InputB"].GetConnectionValue<float>();
-        return inputAValue + inputBValue;
-    }
+    public object GetValue(string port) => ((IGetPortValue<float>)this).GetValue(port);
 
     float IGetPortValue<float>.GetValue(string port)
     {
