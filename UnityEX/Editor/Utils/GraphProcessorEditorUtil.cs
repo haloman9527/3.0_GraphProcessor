@@ -71,9 +71,9 @@ namespace Atom.GraphProcessor.Editors
             return viewType;
         }
 
-        public static BaseGraph Clone(this BaseGraph graph)
+        public static Graph Clone(this Graph graph)
         {
-            var cloneGraph = Activator.CreateInstance(graph.GetType()) as BaseGraph;
+            var cloneGraph = Activator.CreateInstance(graph.GetType()) as Graph;
             EditorUtility.CopySerializedManagedFieldsOnly(graph, cloneGraph);
             return cloneGraph;
         }

@@ -6,9 +6,12 @@ namespace Atom.GraphProcessor.Editors
 {
     internal static class BlueprintCurve
     {
-        internal static VisualElement Create(BaseNodeProcessor node, GraphViewContext context, bool preview = false)
+        internal static void AddTo(VisualElement parent, BaseNodeProcessor node, GraphViewContext context, bool preview = false)
         {
-            var field = context.ResolveDefinition(node)?.Find("curve");
+            var parameter = (context.Session.Graph as IBlueprintCurveProvider)?.CurveParameter(node.Model);
+            if (parameter == null) return;
+            var field = context.ResolveDefinition(node)?.Find(parameter);
+            if (field == null) return;
             var chart = new VisualElement { name = "CurvePreview", pickingMode = PickingMode.Ignore };
             chart.AddToClassList("bp-curve");
             void Repaint(GraphChangeSet change) { if (change.HasDirectChange(node.ID)) chart.MarkDirtyRepaint(); }
@@ -27,7 +30,7 @@ namespace Atom.GraphProcessor.Editors
                 for (int x = 40; x < 200; x += 40) { p.MoveTo(Pt(x, 0)); p.LineTo(Pt(x, 54)); }
                 for (int y = 18; y < 54; y += 18) { p.MoveTo(Pt(0, y)); p.LineTo(Pt(200, y)); }
                 p.Stroke();
-                var mode = field?.Read(node.Model) as string;
+                var mode = field.Read(node.Model) as string;
                 int height = mode == "恒定" ? 9 : 45;
                 p.BeginPath();
                 p.MoveTo(Pt(9, 9));
@@ -42,7 +45,7 @@ namespace Atom.GraphProcessor.Editors
                 p.BeginPath(); p.Arc(Pt(9, 9), 3, 0, 360); p.Fill();
                 p.BeginPath(); p.Arc(Pt(191, height), 3, 0, 360); p.Fill();
             };
-            return chart;
+            parent.Add(chart);
         }
     }
 }

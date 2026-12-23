@@ -22,13 +22,13 @@ using System.Collections.Generic;
 
 namespace Atom.GraphProcessor
 {
-    [ViewModel(typeof(BaseConnection))]
+    [ViewModel(typeof(GraphConnectionData))]
     public class BaseConnectionProcessor : ViewModel, IGraphElementProcessor
     {
         /// <summary>
         /// 数据
         /// </summary>
-        private BaseConnection m_Model; 
+        private readonly GraphConnection m_Model;
         
         /// <summary>
         /// 数据类型
@@ -50,18 +50,30 @@ namespace Atom.GraphProcessor
         /// </summary>
         private PortProcessor m_To;
 
-        public BaseConnectionProcessor(BaseConnection model)
+        protected override void DispatchNotification(System.Action action) => GraphEditSession.Publish(Owner, action);
+
+        public BaseConnectionProcessor(GraphConnection model)
         {
             this.m_Model = model;
-            this.m_ModelType = model.GetType();
+            this.m_ModelType = model.data?.GetType() ?? typeof(GraphConnectionData);
         }
 
-        public BaseConnection Model
+        public GraphConnection Model
         {
             get { return m_Model; }
         }
 
-        public bool IsActive => m_From?.IsActive == true && m_To?.IsActive == true;
+        public bool IsQuarantined { get; private set; }
+        public string QuarantineReason { get; private set; }
+        internal void Quarantine(PortProcessor from, PortProcessor to, string reason)
+        {
+            m_From = from;
+            m_To = to;
+            IsQuarantined = true;
+            QuarantineReason = reason;
+        }
+
+        public bool IsActive => !IsQuarantined && m_From?.IsActive == true && m_To?.IsActive == true;
 
         public Type ModelType
         {
@@ -77,6 +89,8 @@ namespace Atom.GraphProcessor
         {
             get { return m_ModelType; }
         }
+
+        public long ID => Model.id;
 
         public long FromNodeID
         {
@@ -143,7 +157,7 @@ namespace Atom.GraphProcessor
             
             this.m_From = fromPort;
             this.m_To = toPort;
-            OnEnabled();
+            using (new BaseGraphProcessor.LifecycleScope(Owner)) OnEnabled();
         }
         
         protected virtual void OnEnabled()

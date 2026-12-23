@@ -19,10 +19,6 @@
 using System;
 using System.Linq;
 using System.Collections.Generic;
-#if UNITY_5_3_OR_NEWER
-using Atom.GraphProcessor.Editors;
-using UnityEngine;
-#endif
 
 namespace Atom.GraphProcessor
 {
@@ -43,136 +39,69 @@ namespace Atom.GraphProcessor
         }
     }
 
-#if UNITY_5_3_OR_NEWER
-    // Unity 画布从 Rect 提交混合选区。其他前端可以直接使用 GraphEdit.Move。
-    public class MoveElementsCommand : GraphCommand
-    {
-        public override BaseGraphProcessor Target { get; }
-        private readonly GraphEditCommand nodes;
-        private Dictionary<IGraphElementProcessor_Scope, Rect> oldPos;
-        private Dictionary<IGraphElementProcessor_Scope, Rect> newPos;
-
-        public MoveElementsCommand(Dictionary<IGraphElementProcessor_Scope, Rect> newPos)
-        {
-            this.newPos = new Dictionary<IGraphElementProcessor_Scope, Rect>();
-            var edits = new List<GraphEdit>();
-            foreach (var pair in newPos)
-            {
-                Target ??= pair.Key switch
-                {
-                    BaseNodeProcessor n => n.Owner,
-                    GroupProcessor g => g.Owner,
-                    StickyNoteProcessor s => s.Owner,
-                    _ => null
-                };
-                if (!GraphCommandResults.Active(Target, pair.Key)) throw new ArgumentException("移动项不属于同一张图。");
-                if (!(pair.Key is BaseNodeProcessor node)) { this.newPos.Add(pair.Key, pair.Value); continue; }
-                edits.Add(GraphEdit.Move(node, pair.Value.position.ToInternalVector2Int()));
-            }
-            if (edits.Count > 0) nodes = new GraphEditCommand(Target, edits);
-        }
-
-        public override string Description { get; }
-
-        internal override CommandResult ExecuteCore()
-        {
-            if (newPos.Keys.Any(item => !GraphCommandResults.Active(Target, item))) return GraphCommandResults.Failure("移动项已失效。");
-            if (nodes != null)
-            {
-                var result = nodes.ExecuteCore();
-                if (result.IsFailure) return result;
-            }
-            if (oldPos == null)
-                oldPos = new Dictionary<IGraphElementProcessor_Scope, Rect>();
-            else
-                oldPos.Clear();
-
-            foreach (var pair in newPos)
-            {
-                switch (pair.Key)
-                {
-                    case StickyNoteProcessor note:
-                    {
-                        var rect = new Rect(note.Position.ToVector2(), note.Size.ToVector2());
-                        oldPos[pair.Key] = rect;
-                        note.Position = pair.Value.position.ToInternalVector2Int();
-                        note.Size = pair.Value.size.ToInternalVector2Int();
-                        break;
-                    }
-                    default:
-                    {
-                        var rect = new Rect(pair.Key.Position.ToVector2(), Vector2.zero);
-                        oldPos[pair.Key] = rect;
-                        pair.Key.Position = pair.Value.position.ToInternalVector2Int();
-                        break;
-                    }
-                }
-            }
-
-            return CommandResult.Success();
-        }
-
-        internal override CommandResult UndoCore()
-        {
-            foreach (var pair in oldPos)
-            {
-                switch (pair.Key)
-                {
-                    case StickyNoteProcessor note:
-                    {
-                        note.Position = pair.Value.position.ToInternalVector2Int();
-                        note.Size = pair.Value.size.ToInternalVector2Int();
-                        break;
-                    }
-                    default:
-                    {
-                        pair.Key.Position = pair.Value.position.ToInternalVector2Int();
-                        break;
-                    }
-                }
-            }
-
-            return nodes?.UndoCore() ?? CommandResult.Success();
-        }
-    }
-
-#endif
     public class RemoveElementsCommand : GraphCommand
     {
         public override BaseGraphProcessor Target { get; }
         private readonly ICommand batch;
         private readonly IGraphElementProcessor[] items;
+        internal bool HasChanges => items.Length != 0;
         public override string Description => "删除所选元素";
         public RemoveElementsCommand(BaseGraphProcessor graph, IGraphElementProcessor[] graphElements)
         {
             Target = graph;
             items = graphElements.Distinct().ToArray();
             var group = new CommandService.CombinedCommands();
-            var edits = new List<GraphEdit>();
+            int nodes = 0, edges = 0;
             // 先移除选中的组，撤销时先恢复成员节点，再恢复整个组。
             foreach (var item in items)
             {
                 switch (item)
                 {
                     case GroupProcessor g:
-                        group.Add(new CommandService.ActionCommand(() => graph.RemoveGroup(g), () => graph.AddGroup(g)));
+                        group.Add(RemoveGroup(graph, g));
                         break;
                     case StickyNoteProcessor note:
-                        group.Add(new CommandService.ActionCommand(() => graph.RemoveNote(note.ID), () => graph.AddNote(note)));
+                        group.Add(RemoveNote(graph, note));
                         break;
-                    case BaseConnectionProcessor edge when edge.Owner == graph:
-                        edits.Add(GraphEdit.Unlink(edge));
+                    case BaseConnectionProcessor _:
+                        edges++;
+                        break;
+                    case BaseNodeProcessor _:
+                        nodes++;
                         break;
                 }
             }
-            foreach (var node in items.OfType<BaseNodeProcessor>())
-                if (graph.Nodes.TryGetValue(node.ID, out var active) && node == active)
-                    edits.Add(new GraphEdit { op = "remove", id = GraphWorkflow.Id(node.ID) });
-            if (edits.Count > 0) group.Add(new GraphEditCommand(graph, edits).Bind());
+            if (nodes + edges > 0)
+                group.Add(new GraphEditCommand(graph, new GraphRemoval(graph, items, nodes, edges)).Bind());
             batch = group;
         }
-        internal override CommandResult ExecuteCore() => items.Any(item => !GraphCommandResults.Active(Target, item))
-            ? GraphCommandResults.Failure("删除项不属于当前图。") : batch.Execute();
+
+        private static ICommand RemoveGroup(BaseGraphProcessor graph, GroupProcessor group)
+        {
+            int index = -1;
+            return new CommandService.ActionCommand(() =>
+            {
+                index = graph.Model.groups.IndexOf(group.Model);
+                graph.RemoveGroup(group);
+            }, () => graph.InsertGroup(group, index));
+        }
+
+        private static ICommand RemoveNote(BaseGraphProcessor graph, StickyNoteProcessor note)
+        {
+            int index = -1;
+            return new CommandService.ActionCommand(() =>
+            {
+                index = graph.Model.notes.IndexOf(note.Model);
+                graph.RemoveNote(note.ID);
+            }, () => graph.InsertNote(note, index));
+        }
+
+        internal override CommandResult ExecuteCore()
+        {
+            foreach (var item in items)
+                if (!GraphCommandResults.Active(Target, item)) return GraphCommandResults.Failure("删除项不属于当前图。");
+            return batch.Execute();
+        }
         internal override CommandResult UndoCore() => batch.Undo();
     }
 
@@ -181,7 +110,7 @@ namespace Atom.GraphProcessor
         public override BaseGraphProcessor Target => command.Target;
         private readonly GraphEditCommand command;
         public AddNodeCommand(BaseGraphProcessor graph, Type type, InternalVector2Int position) : this(graph, graph.NewNode(type, position)) { }
-        public AddNodeCommand(BaseGraphProcessor graph, BaseNode node) : this(graph, graph.CreateProcessor(node)) { }
+        public AddNodeCommand(BaseGraphProcessor graph, GraphNode node) : this(graph, graph.CreateProcessor(node)) { }
         public AddNodeCommand(BaseGraphProcessor graph, BaseNodeProcessor node) => command = new GraphEditCommand(graph, new[] { GraphEdit.Add(node) });
         public override string Description => "新增节点";
         internal override CommandResult ExecuteCore() => command.ExecuteCore();
@@ -354,101 +283,6 @@ namespace Atom.GraphProcessor
         {
             group.BackgroundColor = oldColor;
             return CommandResult.Success();
-        }
-    }
-
-    public class AddPortCommand : GraphCommand
-    {
-        public override BaseGraphProcessor Target => node.Owner;
-        BaseNodeProcessor node;
-        PortProcessor port;
-        bool successed = false;
-
-        public AddPortCommand(BaseNodeProcessor node, string name, BasePort.Direction direction, BasePort.Capacity capacity, Type type = null)
-        {
-            this.node = node;
-            port = new PortProcessor(name, direction, capacity, type);
-        }
-
-        public override string Description { get; }
-
-        internal override CommandResult ExecuteCore()
-        {
-            if (!GraphCommandResults.Active(Target, node)) return GraphCommandResults.Failure("节点已失效。");
-            successed = false;
-            if (node.Definition != null) return GraphCommandResults.Failure("已声明的节点请通过 GraphEdit.AddPin 添加持久化端口。");
-            if (node.Ports.ContainsKey(port.Name)) return GraphCommandResults.Failure("端口已存在。");
-            node.AddPort(port);
-            successed = true;
-
-            return CommandResult.Success();
-        }
-
-
-        internal override CommandResult UndoCore()
-        {
-            if (!successed)
-            {
-                return CommandResult.Success();
-            }
-
-            node.RemovePort(port);
-
-            return CommandResult.Success();
-        }
-    }
-
-    public class RemovePortCommand : GraphCommand
-    {
-        public override BaseGraphProcessor Target => node.Owner;
-        private GraphEditCommand disconnect;
-        BaseNodeProcessor node;
-        PortProcessor port;
-        bool successed = false;
-
-        public RemovePortCommand(BaseNodeProcessor node, PortProcessor port)
-        {
-            this.node = node;
-            this.port = port;
-        }
-
-        public RemovePortCommand(BaseNodeProcessor node, string name)
-        {
-            this.node = node;
-            node.Ports.TryGetValue(name, out port);
-        }
-
-        public override string Description { get; }
-
-        internal override CommandResult ExecuteCore()
-        {
-            if (!GraphCommandResults.Active(Target, node)) return GraphCommandResults.Failure("节点已失效。");
-            successed = false;
-            if (node.Definition != null) return GraphCommandResults.Failure("已声明的节点请通过 GraphEdit.RemovePin 移除可变端口。");
-            if (port == null) return GraphCommandResults.Failure("端口不存在。");
-            if (node.GetPort(port.Name) != port) return GraphCommandResults.Failure("端口已失效或属于其他节点。");
-            if (port.Connections.Count > 0)
-            {
-                disconnect = new GraphEditCommand(Target, port.Connections.Select(GraphEdit.Unlink).ToArray());
-                var result = disconnect.ExecuteCore();
-                if (result.IsFailure) return result;
-            }
-            node.RemovePort(port);
-            successed = true;
-
-            return CommandResult.Success();
-        }
-
-
-        internal override CommandResult UndoCore()
-        {
-            if (!successed)
-            {
-                return CommandResult.Success();
-            }
-
-            node.AddPort(port);
-            return disconnect?.UndoCore() ?? CommandResult.Success();
         }
     }
 

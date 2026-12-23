@@ -15,8 +15,8 @@ namespace Atom.GraphProcessor.Editors
 
         private sealed class GraphClipboardData
         {
-            public readonly List<BaseNode> Nodes = new List<BaseNode>();
-            public readonly List<BaseConnection> Connections = new List<BaseConnection>();
+            public readonly List<GraphNode> Nodes = new List<GraphNode>();
+            public readonly List<GraphConnection> Connections = new List<GraphConnection>();
             public readonly List<Group> Groups = new List<Group>();
             public readonly List<StickyNote> Notes = new List<StickyNote>();
             public InternalVector2Int Anchor;
@@ -73,8 +73,8 @@ namespace Atom.GraphProcessor.Editors
             var nodeVMs = new List<BaseNodeProcessor>(clip.Nodes.Count);
             for (var i = 0; i < clip.Nodes.Count; i++)
             {
-                var nodeModel = (BaseNode)CloneModel(clip.Nodes[i]);
-                plan.Remap(nodeModel);
+                var nodeModel = (GraphNode)CloneModel(clip.Nodes[i]);
+                plan.Remap(nodeModel.data);
                 var oldId = nodeModel.id;
                 nodeModel.id = GraphProcessorUtil.GenerateId();
                 nodeModel.position = nodeModel.position + delta;
@@ -121,14 +121,15 @@ namespace Atom.GraphProcessor.Editors
             var connectionVMs = new List<BaseConnectionProcessor>(clip.Connections.Count);
             for (var i = 0; i < clip.Connections.Count; i++)
             {
-                var connectionModel = (BaseConnection)CloneModel(clip.Connections[i]);
+                var connectionModel = (GraphConnection)CloneModel(clip.Connections[i]);
                 if (!nodeIdMap.TryGetValue(connectionModel.fromNode, out var newFromId))
                     continue;
                 if (!nodeIdMap.TryGetValue(connectionModel.toNode, out var newToId))
                     continue;
                 connectionModel.fromNode = newFromId;
                 connectionModel.toNode = newToId;
-                connectionVMs.Add(ViewModelFactory.ProduceViewModel(connectionModel) as BaseConnectionProcessor);
+                connectionModel.id = ViewModel.AllocateConnectionId();
+                connectionVMs.Add(connectionModel.CreateProcessor());
             }
 
             var edits = new List<GraphEdit>(nodeVMs.Count + connectionVMs.Count);
@@ -196,7 +197,7 @@ namespace Atom.GraphProcessor.Editors
         private GraphPastePlan PreparePaste(bool notify)
         {
             if (s_Clipboard == null || !s_Clipboard.HasData) return null;
-            try { return GraphPastePlan.Prepare(ViewModel, s_Clipboard.Nodes, s_Clipboard.Variables); }
+            try { return GraphPastePlan.Prepare(ViewModel, s_Clipboard.Nodes.ConvertAll(n => n.data), s_Clipboard.Variables); }
             catch (InvalidOperationException error)
             {
                 if (notify) Context.graphWindow.ShowNotification(new GUIContent(error.Message));
@@ -233,7 +234,7 @@ namespace Atom.GraphProcessor.Editors
             {
                 if (ViewModel.Nodes.TryGetValue(nodeId, out var node))
                 {
-                    data.Nodes.Add((BaseNode)CloneModel(node.Model));
+                    data.Nodes.Add((GraphNode)CloneModel(node.Record));
                     if (node.Model is GraphVariableNode link && GraphVariables.Find(ViewModel, link.variableId) is GraphVariable definition)
                         data.Variables[definition.id] = definition.Copy();
                 }
@@ -253,7 +254,7 @@ namespace Atom.GraphProcessor.Editors
                 {
                     var key = $"{c.FromNodeID}:{c.FromPortName}->{c.ToNodeID}:{c.ToPortName}";
                     if (connectionKeys.Add(key))
-                        data.Connections.Add((BaseConnection)CloneModel(c.Model));
+                        data.Connections.Add((GraphConnection)CloneModel(c.Model));
                 }
             }
 

@@ -26,9 +26,9 @@ namespace Atom.GraphProcessor.Editors
         internal Label InspectorHint => inspectorHint;
         internal bool HelpVisible => helpLayer != null;
         internal bool LeftOutline => outlineActive && outlineSide < 0;
-        internal bool LibraryVisible => GraphProcessorEditorSettings.ItemLibraryActive.Value && !showBlackboard && !LeftOutline;
+        internal bool LibraryVisible => GraphProcessorEditorSettings.ItemLibraryActive.Value && !showBlackboard && !LeftOutline && leftExtra == null;
         internal bool OutlineVisible => outline?.style.display.value == DisplayStyle.Flex;
-        internal bool BlackboardVisible => showBlackboard;
+        internal bool BlackboardVisible => showBlackboard && leftExtra == null;
         internal bool Focused => focused;
         internal void UpdateZoom(int zoom) { if (zoomText != null) zoomText.text = $"{zoom}%"; }
 
@@ -66,6 +66,7 @@ namespace Atom.GraphProcessor.Editors
             window.GraphViewContainer.parent.Add(inspectorView);
             rightTabs = BuildTabStrip(inspectorView, true, () =>
             {
+                rightExtra = null;
                 if (outlineSide > 0) outlineActive = false;
                 GraphProcessorEditorSettings.InspectorActive.Value = false;
                 UpdatePanels();
@@ -85,7 +86,7 @@ namespace Atom.GraphProcessor.Editors
 
         internal void ToggleInspector()
         {
-            if (outlineActive && outlineSide > 0) { ShowInspectorPage(); return; }
+            if (rightExtra != null || outlineActive && outlineSide > 0) { ShowInspectorPage(); return; }
             var setting = GraphProcessorEditorSettings.InspectorActive;
             setting.Value = !setting.Value;
         }
@@ -102,7 +103,7 @@ namespace Atom.GraphProcessor.Editors
         internal void ToggleBlackboard()
         {
             if (!GraphCapabilities.AllowsVariables(window.GraphProcessor)) return;
-            if (outlineSide < 0 && outlineActive && showBlackboard) { SelectBaseTab(-1); return; }
+            if ((leftExtra != null || LeftOutline) && showBlackboard) { SelectBaseTab(-1); return; }
             SelectBaseTab(-1);
             showBlackboard = !showBlackboard;
             if (!showBlackboard) window.Variables.ClearVariableSelection(true);
@@ -203,6 +204,7 @@ namespace Atom.GraphProcessor.Editors
             window.GraphViewContainer.parent.Insert(0, workspace);
             leftTabs = BuildTabStrip(workspace, false, () =>
             {
+                leftExtra = null;
                 if (outlineSide < 0) outlineActive = false;
                 if (showBlackboard) ToggleBlackboard();
                 else GraphProcessorEditorSettings.ItemLibraryActive.Value = false;
@@ -232,8 +234,8 @@ namespace Atom.GraphProcessor.Editors
 
         internal void SelectBaseTab(int side)
         {
-            if (outlineSide != side || !outlineActive) return;
-            outlineActive = false;
+            ClearExtra(side);
+            if (outlineSide == side) outlineActive = false;
             UpdatePanels();
         }
 
@@ -247,8 +249,10 @@ namespace Atom.GraphProcessor.Editors
         private void UpdateWorkspace(bool library)
         {
             if (workspace == null) return;
-            bool left = outlineActive && outlineSide < 0;
-            bool right = outlineActive && outlineSide > 0;
+            bool left = leftExtra != null || LeftOutline;
+            bool right = rightExtra != null || outlineActive && outlineSide > 0;
+            foreach (var page in extraPages)
+                page.Show(!focused && (page == leftExtra || page == rightExtra));
             bool inspect = GraphProcessorEditorSettings.InspectorActive.Value;
             void Show(VisualElement el, bool visible) => el.style.display = !focused && visible ? DisplayStyle.Flex : DisplayStyle.None;
             Show(workspace, left || library || showBlackboard);

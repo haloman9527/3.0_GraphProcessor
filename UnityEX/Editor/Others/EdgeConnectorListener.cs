@@ -63,6 +63,37 @@ namespace Atom.GraphProcessor.Editors
                 if (existing.ToPort == to)
                     return;
             }
+            var match = BaseGraphProcessor.PortCompatibility(from, to);
+            if (match.Kind == PortConversionKind.Explicit)
+            {
+                var menu = new UnityEditor.GenericMenu();
+                var window = graph.Context.graphWindow;
+                var revision = graph.Context.Session.Revision;
+                var start = graph.contentViewContainer.WorldToLocal(output.Connector.worldBound.center);
+                var end = graph.contentViewContainer.WorldToLocal(input.Connector.worldBound.center);
+                var center = (start + end) * .5f;
+                var bounds = new Rect(center.x - 130, center.y - 50, 260, 100);
+                // 两端间距不足时，向下寻找第一个不遮挡现有节点的区域。
+                var occupied = new System.Collections.Generic.List<Rect>();
+                foreach (var view in graph.NodeViews.Values)
+                {
+                    var size = GraphPreviewController.MeasureNode(view);
+                    var pos = view.ViewModel.Position;
+                    occupied.Add(new Rect(pos.x - 20, pos.y - 20, size.x + 40, size.y + 40));
+                }
+                occupied.Sort((a, b) => a.yMin.CompareTo(b.yMin));
+                foreach (var box in occupied) if (bounds.Overlaps(box)) bounds.y = box.yMax;
+                var position = new InternalVector2Int(Mathf.RoundToInt(bounds.x), Mathf.RoundToInt(bounds.y));
+                foreach (var choice in match.Choices)
+                    menu.AddItem(new GUIContent(choice.Label, choice.Id), false, () =>
+                    {
+                        if (!window || window.GraphView != graph || graph.Context.Session.Revision != revision) return;
+                        try { graph.Context.Do(PortConversionProcessor.Insert(from, to, choice.Id, position, oldConnection)); }
+                        catch (System.ArgumentException e) { window.ShowNotification(new GUIContent(e.Message)); }
+                    });
+                menu.ShowAsContext();
+                return;
+            }
             if (oldConnection != null)
                 graph.Context.Do(new ReconnectCommand(graph.ViewModel, oldConnection, from, to));
             else

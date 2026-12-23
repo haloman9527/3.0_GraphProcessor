@@ -6,36 +6,35 @@ namespace Atom.GraphProcessor.Examples
     public sealed class FrostGraphAsset : ScriptableObject, IGraphAsset, IGraphAssetPresentation
     {
         [SerializeField, InspectorName("副标题")] private string subtitle;
-        [SerializeField, InspectorName("图标"), Tooltip("填写图标名，如 bolt、graph、ice。留空使用图类型默认图标。")]
+        [SerializeField, GraphIcon, InspectorName("图标"), Tooltip("点击选择图标，留空使用图类型默认图标。")]
         private string iconOverride;
         public string Subtitle => subtitle;
         public string IconOverride => iconOverride;
-        [SerializeField] private FrostGraph data = FrostGraph.Example();
+        [SerializeField] private Graph data = FrostGraph.Example();
         public Type GraphType => typeof(FrostGraph);
-        public BaseGraph LoadGraph() => data;
-        public void SaveGraph(BaseGraph graph) => data = (FrostGraph)graph;
+        public Graph LoadGraph() => data;
+        public void SaveGraph(Graph graph) => data = graph;
     }
 
     [Serializable]
-    public sealed class FrostGraph : BaseGraph
+    public sealed class FrostGraph : GraphData
     {
-        public static FrostGraph Example()
+        public static Graph Example()
         {
-            var graph = new FrostGraph { zoom = .85f };
-            void Place(BaseNode node, int x, int y)
+            var graph = new Graph(new FrostGraph()) { zoom = .85f };
+            void Place(GraphNodeData node, int x, int y)
             {
-                node.id = graph.nodes.Count + 1;
-                node.position = new InternalVector2Int(x, y);
-                graph.nodes.Add(node);
+                graph.nodes.Add(FrostGraphProcessor.Definitions.CreateRecord(graph.nodes.Count + 1, node, new InternalVector2Int(x, y)));
             }
+            var connectionIds = new GraphConnectionIds();
             void Wire(long from, string output, long to, string input) => graph.connections.Add(
-                new BaseConnection { fromNode = from, fromPort = output, toNode = to, toPort = input });
+                new GraphConnection { id = connectionIds.Allocate(), fromNode = from, fromPort = output, toNode = to, toPort = input });
             Place(new CastSkill(), 27, 74);
-            Place(new QueryArea(), 307, 55);
+            Place(new QueryArea(), 353, 55);
             Place(new SkillScale(), 29, 408);
-            Place(new DistanceFalloff(), 307, 364);
-            Place(new ApplyDamage(), 596, 79);
-            Place(new FreezeTarget(), 886, 114);
+            Place(new DistanceFalloff(), 353, 364);
+            Place(new ApplyDamage(), 679, 79);
+            Place(new FreezeTarget(), 1005, 114);
             Wire(1, "触发", 2, "执行");
             Wire(1, "中心点", 2, "中心点");
             Wire(2, "完成", 5, "执行");
@@ -49,7 +48,7 @@ namespace Atom.GraphProcessor.Examples
     }
 
     [Serializable]
-    public sealed class VerticalPortDemo : BaseNode
+    public sealed class VerticalPortDemo : GraphNodeData
     {
         public bool condition = true;
     }
@@ -59,15 +58,15 @@ namespace Atom.GraphProcessor.Examples
         protected override void Define(NodeBuilder<VerticalPortDemo> node) => node.Key("demo.vertical")
             .Menu("测试/上下端口分支").Category("测试").Icon("bolt").Color(.43f, .35f, .76f)
             .Keywords("上下布局", "纵向", "垂直", "vertical", "branch")
-            .Tooltip("从顶部接入执行线，左侧设置条件，底部从左到右分别为成立和不成立。仅演示布局与连线。")
-            .ExecutionInput("执行", vertical: true)
+            .Tooltip("从顶部接入执行线，左侧设置条件，底部从左到右分别为条件成立和条件不成立。仅演示布局与连线。")
+            .ExecutionInput("执行", vertical: true, label: "进入")
             .Input("条件", n => n.condition, "条件")
-            .ExecutionOutput("成立", vertical: true)
-            .ExecutionOutput("不成立", vertical: true);
+            .ExecutionOutput("成立", vertical: true, label: "条件成立")
+            .ExecutionOutput("不成立", vertical: true, label: "条件不成立");
     }
 
     [Serializable]
-    public sealed class DynamicPortDemo : BaseNode
+    public sealed class DynamicPortDemo : GraphNodeData
     {
         public bool useLimit = true;
         public float limit = 100;
@@ -78,23 +77,22 @@ namespace Atom.GraphProcessor.Examples
         protected override void Define(NodeBuilder<DynamicPortDemo> node) => node.Key("demo.dynamic")
             .Menu("测试/动态端口测试").Category("测试").Icon("config").Color(.25f, .57f, .73f).Keywords("通配", "动态", "Wildcard")
             .Tooltip("开启限幅后可接入上限。A、B 与结果共用数据类型。下方可增加数值输入和执行分支。")
-            .FormerKey("demo.pins").Version(2).Migrate(1, 2, m => { if (!m.Has("useLimit")) m.Set("useLimit", true); })
-            .Input("启用限幅", n => n.useLimit, "启用限幅").Input("上限", n => n.limit, "上限").When(n => n.useLimit)
-            .ParameterAlias("max", "limit").PortAlias("最大值", "上限")
-            .WildcardInput("A").WildcardInput("B").WildcardOutput("结果")
-            .VariableInputs<float>("value", "数值").VariableOutputs<ExecutionSignal>("branch", "分支");
+            .Version(2)
+            .Input("启用限幅", n => n.useLimit, "启用限幅").Input("上限", n => n.limit, "上限").WhenInput<bool>("启用限幅", enabled => enabled)
+            .WildcardInput("A", label: "输入 A").WildcardInput("B", label: "输入 B").WildcardOutput("结果", label: "输出结果")
+            .DynamicInputs<float>("value", "数值").DynamicOutputs<ExecutionSignal>("branch", "分支");
     }
 
     [Serializable]
-    public sealed class CastSkill : BaseNode { public string mode = "立即施放"; public float cooldown = 8, windup = .3f; }
+    public sealed class CastSkill : GraphNodeData { public string mode = "立即施放"; public float cooldown = 8, windup = .3f; }
     [Serializable]
-    public sealed class QueryArea : BaseNode { public string filter = "仅敌方"; public float radius = 6; public bool excludeSelf = true; public int limit = 8; }
+    public sealed class QueryArea : GraphNodeData { public string filter = "仅敌方"; public float radius = 6; public bool excludeSelf = true; public int limit = 8; }
     [Serializable]
-    public sealed class SkillScale : BaseNode { public string source = "技能配置"; public float amount = 120, growth = 1.2f; }
+    public sealed class SkillScale : GraphNodeData { public string source = "技能配置"; public float amount = 120, growth = 1.2f; }
     [Serializable]
-    public sealed class DistanceFalloff : BaseNode { public string curve = "平滑衰减"; public float minimum = .4f, range = 10; }
+    public sealed class DistanceFalloff : GraphNodeData { public string curve = "平滑衰减"; public float minimum = .4f, range = 10; }
     [Serializable]
-    public sealed class ApplyDamage : BaseNode
+    public sealed class ApplyDamage : GraphNodeData
     {
         public string resist = "常规抗性";
         public float amount = 100, criticalMultiplier = 1.5f, cap = 1000;
@@ -102,10 +100,10 @@ namespace Atom.GraphProcessor.Examples
         public bool critical = true;
     }
     [Serializable]
-    public sealed class FreezeTarget : BaseNode { public string policy = "刷新时间"; public float duration = 2.5f; public bool stack; public int maxStacks = 3; }
+    public sealed class FreezeTarget : GraphNodeData { public string policy = "刷新时间"; public float duration = 2.5f; public bool stack; public int maxStacks = 3; }
 
     [Serializable]
-    public sealed class DictionaryDemoNode : BaseNode
+    public sealed class DictionaryDemoNode : GraphNodeData
     {
         public Atom.Unity.SerializableDictionary<string, int> damage = new Atom.Unity.SerializableDictionary<string, int>
         {
@@ -120,13 +118,13 @@ namespace Atom.GraphProcessor.Examples
     }
 
     [ViewModel(typeof(FrostGraph))]
-    public sealed class FrostGraphProcessor : BaseGraphProcessor, IGraphProfile, IGraphExporter, IBlueprintDocument
+    public sealed class FrostGraphProcessor : BaseGraphProcessor, IBlueprintDocument, IBlueprintCurveProvider
     {
-        public FrostGraphProcessor(FrostGraph graph) : base(graph) { }
-        public string Kind => "frost";
+        public FrostGraphProcessor(Graph graph) : base(graph) { }
         public string TabIcon => "ice";
         public long InitialSelection => 5;
-        public BaseGraph CreateExample() => FrostGraph.Example();
+        public Graph CreateExample() => FrostGraph.Example();
+        public string CurveParameter(GraphNodeData model) => model is DistanceFalloff ? nameof(DistanceFalloff.curve) : null;
         public string[] Options(string name) => name switch
         {
             "element" => new[] { "冰霜", "火焰", "雷电", "物理" },
@@ -138,10 +136,9 @@ namespace Atom.GraphProcessor.Examples
             "policy" => new[] { "刷新时间", "叠加时长", "取较大值" },
             _ => null
         };
-        public GraphNodeRegistry Registry => Definitions;
-        public GraphReport Validate(bool includeTopology) => GraphWorkflow.Inspect(this, includeTopology);
-        public object ExportDocument() => GraphDocument.Export(this, this);
-        private static readonly GraphNodeRegistry Definitions = new GraphNodeRegistry()
+        public override GraphNodeRegistry NodeDefinitions => Definitions;
+        public static readonly GraphNodeRegistry Definitions = new GraphNodeRegistry("frost")
+            .Register<SubGraphNodeDefinition>()
             .Register<CastSkillDefinition>()
             .Register<QueryAreaDefinition>()
             .Register<SkillScaleDefinition>()
@@ -151,6 +148,8 @@ namespace Atom.GraphProcessor.Examples
             .Register<ComplexPropertyDemoDefinition>()
             .Register<DynamicPortDemoDefinition>()
             .Register<VerticalPortDemoDefinition>()
+            .Configure(f => f.Use<System.Func<IGraphValuePreview>>(GraphEvaluationContext.CreatePreview)
+                .Use<IGraphDocumentReader>(new GraphDocumentReader<FrostGraph>()))
             .Register<DictionaryDemoNodeDefinition>();
     }
 
@@ -212,7 +211,7 @@ namespace Atom.GraphProcessor.Examples
             .RequiredInput<Targets>("目标").DataOutput<Targets>("命中组")
             .Input("伤害量", n => n.amount).Input("伤害类型", n => n.element).Input("允许暴击", n => n.critical)
             .Property(n => n.criticalMultiplier, label: "暴击倍率",
-                configure: p => p.VisibleWhen(n => n.critical).Step(.01).Tooltip("允许暴击时生效"))
+                configure: p => p.VisibleWhenInput<bool>("允许暴击", enabled => enabled).Step(.01).Tooltip("允许暴击时生效"))
             .Property(n => n.resist, label: "抗性处理").Property(n => n.cap, label: "伤害上限");
     }
 
@@ -225,7 +224,7 @@ namespace Atom.GraphProcessor.Examples
             .Input("持续时间", n => n.duration, configure: p => p.Tooltip("单次冰冻持续的秒数"))
             .Input("可叠加", n => n.stack).Property(n => n.policy, label: "重复施加")
             .Property(n => n.maxStacks, label: "最大层数",
-                configure: p => p.EnabledWhen(n => n.stack).Tooltip("开启可叠加后编辑"));
+                configure: p => p.EnabledWhenInput<bool>("可叠加", enabled => enabled).Tooltip("开启可叠加后编辑"));
     }
 
     public sealed class DictionaryDemoNodeDefinition : NodeDefinition<DictionaryDemoNode>

@@ -136,12 +136,6 @@ namespace Atom.GraphProcessor.Editors
                 evt.StopImmediatePropagation();
                 return;
             }
-            if ((evt.ctrlKey || evt.commandKey) && evt.keyCode == KeyCode.D)
-            {
-                window.GraphView.DuplicateSelection();
-                evt.StopImmediatePropagation();
-                return;
-            }
             fallback(evt);
         }
 

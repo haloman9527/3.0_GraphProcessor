@@ -26,6 +26,16 @@ namespace Atom.GraphProcessor
         #region Fields
 
         private List<BaseConnectionProcessor> m_Connections;
+        private GraphConnectionIds connectionIds;
+
+        private void RequireDetachedConnection(GraphConnection record)
+        {
+            GraphEditSession.RequireAvailable(record, this);
+            if (!ValidConnectionData(record) || record.id <= 0 || connectionIds.Contains(record.id))
+                throw new InvalidOperationException("连线身份无效或业务数据不匹配。");
+        }
+
+        internal long AllocateConnectionId() => connectionIds.Allocate();
 
         #endregion
 
@@ -42,7 +52,8 @@ namespace Atom.GraphProcessor
         {
             // 先收集合法候选边，再按端口容量隔离冲突。加载期间保留全部原始记录。
             m_Connections = new List<BaseConnectionProcessor>(Model.connections.Count);
-            var candidates = new List<(BaseConnection data, PortProcessor from, PortProcessor to)>();
+            var candidates = new List<(GraphConnection data, PortProcessor from, PortProcessor to)>();
+            connectionIds = new GraphConnectionIds();
             var keys = new HashSet<(long, string, long, string)>();
             var occupied = new HashSet<PortProcessor>();
             var conflicts = new HashSet<PortProcessor>();
@@ -60,24 +71,38 @@ namespace Atom.GraphProcessor
                     ReportDiagnostic($"[MissingConnection] 第 {i + 1} 条连线为空。");
                     continue;
                 }
-                var key = (edge.fromNode, edge.fromPort, edge.toNode, edge.toPort);
-                if (!keys.Add(key))
+                if (!connectionIds.Add(edge.id) || !ValidConnectionData(edge))
                 {
-                    ReportDiagnostic($"[DuplicateConnection] 重复连线 {key}");
+                    ReportConnectionIssue($"[InvalidConnection] 连线 #{edge.id} 身份重复、无效或业务数据缺失。", edge);
                     continue;
                 }
-                if (string.IsNullOrEmpty(edge.fromPort) || string.IsNullOrEmpty(edge.toPort) ||
-                    !m_Nodes.TryGetValue(edge.fromNode, out var source) ||
-                    !m_Nodes.TryGetValue(edge.toNode, out var target) ||
-                    !source.Ports.TryGetValue(edge.fromPort, out var from) ||
-                    !target.Ports.TryGetValue(edge.toPort, out var to))
+                var key = (edge.fromNode, edge.fromPort, edge.toNode, edge.toPort);
+                if (string.IsNullOrWhiteSpace(edge.fromPort) || string.IsNullOrWhiteSpace(edge.toPort) ||
+                    !m_Nodes.TryGetValue(edge.fromNode, out var source) || !m_Nodes.TryGetValue(edge.toNode, out var target))
                 {
-                    ReportDiagnostic($"[MissingConnection] 连线端点缺失 {key}");
+                    ReportConnectionIssue($"[MissingConnection] 连线端点缺失 {key}", edge);
+                    continue;
+                }
+                var from = ResolveEndpoint(source, edge.fromPort, BasePort.Direction.Right);
+                var to = ResolveEndpoint(target, edge.toPort, BasePort.Direction.Left);
+                if (!from.Direction.IsOutput() || !to.Direction.IsInput())
+                {
+                    ReportConnectionIssue($"[InvalidConnection] 连线方向错误 {key}", edge);
+                    continue;
+                }
+                if (!keys.Add(key))
+                {
+                    QuarantineConnection(edge, from, to, $"[DuplicateConnection] 重复连线 #{edge.id} {key}");
+                    continue;
+                }
+                if (from.IsPlaceholder || to.IsPlaceholder)
+                {
+                    QuarantineConnection(edge, from, to, $"[MissingConnection] 连线 #{edge.id} 端口缺失 {key}");
                     continue;
                 }
                 if (!TryValidateConnection(from, to, out var error))
                 {
-                    ReportDiagnostic($"[InvalidConnection] {key} {error}");
+                    QuarantineConnection(edge, from, to, $"[InvalidConnection] {key} {error}");
                     continue;
                 }
                 CountSingle(from);
@@ -88,22 +113,43 @@ namespace Atom.GraphProcessor
             {
                 if (conflicts.Contains(from) || conflicts.Contains(to))
                 {
-                    ReportDiagnostic($"[CapacityConflict] 单连接端口冲突 {edge.fromNode}:{edge.fromPort} → {edge.toNode}:{edge.toPort}");
+                    QuarantineConnection(edge, from, to, $"[CapacityConflict] 单连接端口冲突 {edge.fromNode}:{edge.fromPort} → {edge.toNode}:{edge.toPort}");
                     continue;
                 }
                 if (!TryValidateConnection(from, to, out var reason))
                 {
-                    ReportDiagnostic($"[InvalidConnection] {edge.fromNode} → {edge.toNode} {reason}");
+                    QuarantineConnection(edge, from, to, $"[InvalidConnection] {edge.fromNode} → {edge.toNode} {reason}");
                     continue;
                 }
                 from.Infer(to.PortType);
                 to.Infer(from.PortType);
-                var connection = (BaseConnectionProcessor)ViewModelFactory.ProduceViewModel(edge);
+                var connection = edge.CreateProcessor();
                 connection.Owner = this;
                 from.m_Connections.Add(connection);
                 to.m_Connections.Add(connection);
                 m_Connections.Add(connection);
             }
+            // 两轮校验产生的隔离连线仍按原记录排列，保证撤销和菜单顺序稳定。
+            if (quarantined.Count > 1)
+            {
+                var pending = new Dictionary<GraphConnection, BaseConnectionProcessor>();
+                foreach (var link in quarantined) pending.Add(link.Model, link);
+                quarantined.Clear();
+                foreach (var item in Model.connections)
+                    if (item != null && pending.TryGetValue(item, out var link) && pending.Remove(item)) quarantined.Add(link);
+            }
+        }
+
+        private PortProcessor ResolveEndpoint(BaseNodeProcessor node, string id, BasePort.Direction direction)
+        {
+            if (node.Ports.TryGetValue(id, out var existing)) return existing;
+            // 连线只能证明方向和标识。禁止将未知类型当作可连接的通配端口。
+            var record = new GraphPort { id = id, displayName = id, typeKey = "Unknown", direction = direction,
+                capacity = BasePort.Capacity.Multi, origin = PortOrigin.Instance, description = "缺少端口记录，类型未知" };
+            var port = PortProcessor.Placeholder(record, node.IsReadOnly ? PortStatus.Unresolved : PortStatus.Orphaned);
+            node.AttachPort(port);
+            detachedPorts.Add(port);
+            return port;
         }
 
         private void EndInitConnections()
@@ -162,16 +208,19 @@ namespace Atom.GraphProcessor
         // 撤销时保留序列化顺序和两端的遍历顺序，包括具有分支顺序语义的图。
         internal void RestoreConnection(BaseConnectionProcessor edge, int index, int modelIndex, int fromIndex, int toIndex)
         {
+            GraphEditSession.RequireWrite(this);
+            RequireDetachedConnection(edge.Model);
             var from = Nodes[edge.FromNodeID].Ports[edge.FromPortName];
             var to = Nodes[edge.ToNodeID].Ports[edge.ToPortName];
             if (edge.Owner != null || from.Capacity == BasePort.Capacity.Single && from.Connections.Count != 0 ||
                 to.Capacity == BasePort.Capacity.Single && to.Connections.Count != 0)
                 throw new InvalidOperationException("端口已被占用，无法恢复原连线。");
             if (!TryValidateConnection(from, to, out var reason)) throw new InvalidOperationException(reason);
-            from.Infer(to.PortType);
-            to.Infer(from.PortType);
-            edge.Owner = this;
-            edge.Enable();
+            if ((uint)index > m_Connections.Count || (uint)modelIndex > Model.connections.Count ||
+                (uint)fromIndex > from.m_Connections.Count || (uint)toIndex > to.m_Connections.Count)
+                throw new InvalidOperationException("原连线位置已失效。");
+            EnableConnection(edge, from, to);
+            connectionIds.Add(edge.ID);
             m_Connections.Insert(index, edge);
             Model.connections.Insert(modelIndex, edge.Model);
             from.InsertConnection(edge, fromIndex);
@@ -180,14 +229,35 @@ namespace Atom.GraphProcessor
             m_GraphEvents.Publish(new AddConnectionEventArgs(edge));
         }
 
+        private void EnableConnection(BaseConnectionProcessor edge, PortProcessor from, PortProcessor to)
+        {
+            from.Infer(to.PortType);
+            to.Infer(from.PortType);
+            edge.Owner = this;
+            try { edge.Enable(); }
+            catch
+            {
+                edge.Owner = null;
+                from.ResetInference();
+                to.ResetInference();
+                throw;
+            }
+            GraphEditSession.Find(Model)?.TrackElement(edge.Model, true);
+        }
+
         internal int ConnectionIndex(BaseConnectionProcessor edge) => m_Connections.IndexOf(edge);
 
-        public void Disconnect(BaseConnectionProcessor connection)
+        public void Disconnect(BaseConnectionProcessor connection) => DisconnectAt(connection, -1, -1);
+
+        internal void DisconnectAt(BaseConnectionProcessor connection, int index, int raw)
         {
             GraphEditSession.RequireWrite(this);
             if (connection == null || connection.Owner != this)
                 return;
 
+            GraphEditSession.RequireOwner(this, connection.Model);
+            if (index >= 0 && (m_Connections[index] != connection || raw < 0 || Model.connections[raw] != connection.Model))
+                throw new InvalidOperationException("连线索引和工作模型不一致。");
             if (connection.FromNode.Ports.TryGetValue(connection.FromPortName, out PortProcessor fromPort))
             {
                 fromPort.DisconnectTo(connection);
@@ -198,12 +268,16 @@ namespace Atom.GraphProcessor
                 toPort.DisconnectTo(connection);
             }
 
-            m_Connections.Remove(connection);
+            connectionIds.Remove(connection.ID);
+            if (index >= 0) m_Connections.RemoveAt(index);
+            else m_Connections.Remove(connection);
             fromPort?.ResetInference();
             toPort?.ResetInference();
-            Model.connections.Remove(connection.Model);
+            if (index >= 0) Model.connections.RemoveAt(raw);
+            else Model.connections.Remove(connection.Model);
             ActiveChanges?.Edge(connection, false, fromPort?.IsExecution == true);
             connection.Owner = null;
+            GraphEditSession.Find(Model)?.TrackElement(connection.Model, false);
             m_GraphEvents.Publish(new RemoveConnectionEventArgs(connection));
         }
 
@@ -213,7 +287,7 @@ namespace Atom.GraphProcessor
             if (node == null || node.Owner != this)
                 return;
 
-            foreach (var port in node.Ports.Values)
+            foreach (var port in node.PortValues)
                 if (port.Connections.Count != 0) Disconnect(port);
         }
 
@@ -236,33 +310,12 @@ namespace Atom.GraphProcessor
             }
         }
 
-        public void RevertDisconnect(BaseConnectionProcessor connection)
-        {
-            GraphEditSession.RequireWrite(this);
-            if (connection == null ||
-                !m_Nodes.TryGetValue(connection.FromNodeID, out var fromNode) ||
-                !fromNode.Ports.TryGetValue(connection.FromPortName, out var fromPort) ||
-                !m_Nodes.TryGetValue(connection.ToNodeID, out var toNode) ||
-                !toNode.Ports.TryGetValue(connection.ToPortName, out var toPort) ||
-                !CanConnect(fromPort, toPort, out _))
-                return;
-
-            // 直接查找存在的连接，避免 LINQ
-            foreach (var conn in fromPort.Connections)
-            {
-                if (conn.ToNodeID == connection.ToNodeID && conn.ToPortName == connection.ToPortName)
-                    return;
-            }
-
-            InternalConnect(fromPort, toPort, connection);
-        }
-
-        /// <summary> 提取公共连接逻辑，消除 Connect/RevertDisconnect 代码重复 </summary>
         private void InternalConnect(PortProcessor fromPort, PortProcessor toPort, BaseConnectionProcessor connection)
         {
             if (connection == null)
                 throw new ArgumentNullException(nameof(connection));
 
+            RequireDetachedConnection(connection.Model);
             if (connection.Owner != null) throw new InvalidOperationException("连接已经属于另一张图或已挂载。");
             if (!CanConnect(fromPort, toPort, out var error))
                 throw new InvalidOperationException(error);
@@ -272,11 +325,9 @@ namespace Atom.GraphProcessor
             if (toPort.Capacity == BasePort.Capacity.Single)
                 Disconnect(toPort);
 
-            fromPort.Infer(toPort.PortType);
-            toPort.Infer(fromPort.PortType);
-            connection.Owner = this;
-            connection.Enable();
+            EnableConnection(connection, fromPort, toPort);
             m_Connections.Add(connection);
+            connectionIds.Add(connection.ID);
             Model.connections.Add(connection.Model);
 
             fromPort.ConnectTo(connection);
@@ -288,14 +339,16 @@ namespace Atom.GraphProcessor
 
         public virtual BaseConnectionProcessor NewConnection(PortProcessor from, PortProcessor to)
         {
-            var connection = new BaseConnection()
+            var connection = new GraphConnection()
             {
+                id = AllocateConnectionId(),
+                data = CreateConnectionData(), typeKey = ConnectionKey, schemaVersion = ConnectionVersion,
                 fromNode = from.Owner.ID,
                 fromPort = from.Name,
                 toNode = to.Owner.ID,
                 toPort = to.Name
             };
-            return ViewModelFactory.ProduceViewModel(connection) as BaseConnectionProcessor;
+            return connection.CreateProcessor();
         }
 
         public bool CanConnect(PortProcessor fromPort, PortProcessor toPort, out string error)
@@ -306,7 +359,12 @@ namespace Atom.GraphProcessor
                 return false;
             }
 
-            if (!fromPort.IsActive || !toPort.IsActive) { error = "条件端口已停用。"; return false; }
+            var blocked = !fromPort.IsActive ? fromPort : !toPort.IsActive ? toPort : null;
+            if (blocked != null)
+            {
+                error = blocked.ConditionError ?? "条件端口已停用。";
+                return false;
+            }
             if (!TryValidateConnection(fromPort, toPort, out error)) return false;
             return CheckGraphRules(fromPort, toPort, out error);
         }
@@ -362,10 +420,10 @@ namespace Atom.GraphProcessor
                 return false;
             }
 
-            if (fromPort.IsExecution != toPort.IsExecution ||
-                !ArePortTypesCompatible(fromPort, toPort))
+            var match = PortCompatibility(fromPort, toPort);
+            if (!match.CanConnect)
             {
-                error = $"Incompatible port types {fromPort.PortType?.Name ?? "Any"}->{toPort.PortType?.Name ?? "Any"}";
+                error = match.Reason ?? $"Incompatible port types {fromPort.PortType?.Name ?? "Any"}->{toPort.PortType?.Name ?? "Any"}";
                 return false;
             }
 
@@ -373,22 +431,27 @@ namespace Atom.GraphProcessor
             return true;
         }
 
-        private static bool ArePortTypesCompatible(PortProcessor from, PortProcessor to)
+        public static PortTypeCompatibility PortCompatibility(PortProcessor from, PortProcessor to)
         {
+            if (from == null || to == null || from.IsPlaceholder || to.IsPlaceholder || !from.Direction.IsOutput() || !to.Direction.IsInput() || from.IsExecution != to.IsExecution)
+                return PortTypeCompatibility.Invalid;
             if (from.IsWildcard || to.IsWildcard)
             {
-                if (from.IsWildcard && to.IsWildcard) return false;
+                if (from.IsWildcard && to.IsWildcard) return PortTypeCompatibility.Invalid;
                 var variable = from.IsWildcard ? from : to;
                 var type = from.IsWildcard ? to.PortType : from.PortType;
                 return type != typeof(object) && !typeof(BaseNodeProcessor).IsAssignableFrom(type) &&
-                    (variable.PortType == typeof(object) || variable.PortType == type);
+                    (variable.PortType == typeof(object) || variable.PortType == type) ? PortTypeCompatibility.Direct : PortTypeCompatibility.Invalid;
             }
             // 行为树等结构端口指定的是对端处理器约束，数据端口则指定传递的值类型。
             if (typeof(BaseNodeProcessor).IsAssignableFrom(from.PortType) &&
                 typeof(BaseNodeProcessor).IsAssignableFrom(to.PortType))
-                return from.PortType.IsInstanceOfType(to.Owner) && to.PortType.IsInstanceOfType(from.Owner);
-
-            return to.PortType.IsAssignableFrom(from.PortType);
+                return from.PortType.IsInstanceOfType(to.Owner) && to.PortType.IsInstanceOfType(from.Owner)
+                    ? PortTypeCompatibility.Direct : PortTypeCompatibility.Invalid;
+            if (typeof(BaseNodeProcessor).IsAssignableFrom(from.PortType) || typeof(BaseNodeProcessor).IsAssignableFrom(to.PortType))
+                return to.PortType.IsAssignableFrom(from.PortType) ? PortTypeCompatibility.Direct : PortTypeCompatibility.Invalid;
+            if (from.IsExecution) return to.PortType.IsAssignableFrom(from.PortType) ? PortTypeCompatibility.Direct : PortTypeCompatibility.Invalid;
+            return PortConverterRegistry.For(from.Owner?.Owner ?? to.Owner?.Owner).Resolve(from.PortType, to.PortType);
         }
 
         #endregion

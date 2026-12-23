@@ -17,13 +17,7 @@
 
 #endregion
 
-using Atom.GraphProcessor;
 using Atom.GraphProcessor.Editors;
-using System.Collections.Generic;
-using Atom;
-using Sirenix.Serialization;
-using UnityEngine;
-using UnityEngine.UIElements;
 
 [CustomView(typeof(FlowGraph))]
 public class BTGraphWindow : BaseGraphWindow
@@ -31,96 +25,6 @@ public class BTGraphWindow : BaseGraphWindow
     protected override BaseGraphView NewGraphView()
     {
         return new BTGraphView();
-    }
-
-    protected override void OnKeyDownCallback(KeyDownEvent evt)
-    {
-        base.OnKeyDownCallback(evt);
-        if (evt.commandKey || evt.ctrlKey)
-        {
-            switch (evt.keyCode)
-            {
-                case KeyCode.D:
-                    Duplicate();
-                    evt.StopImmediatePropagation();
-                    break;
-            }
-        }
-    }
-
-    private void Duplicate()
-    {
-        if (GraphView == null)
-            return;
-        // 收集所有节点，连线
-        Dictionary<long, BaseNode> nodes = new Dictionary<long, BaseNode>();
-        List<BaseConnection> connections = new List<BaseConnection>();
-        List<Group> groups = new List<Group>();
-        foreach (var item in GraphView.selection)
-        {
-            switch (item)
-            {
-                case BaseNodeView nodeView:
-                    nodes.Add(nodeView.ViewModel.ID, nodeView.ViewModel.Model);
-                    break;
-                case BaseConnectionView connectionView:
-                    connections.Add(connectionView.ViewModel.Model);
-                    break;
-                case GroupView groupView:
-                    groups.Add(groupView.ViewModel.Model);
-                    break;
-            }
-        }
-
-        var nodesStr = Sirenix.Serialization.SerializationUtility.SerializeValue(nodes, DataFormat.Binary);
-        var connectionsStr = Sirenix.Serialization.SerializationUtility.SerializeValue(connections, DataFormat.Binary);
-        var groupsStr = Sirenix.Serialization.SerializationUtility.SerializeValue(groups, DataFormat.Binary);
-
-        nodes = Sirenix.Serialization.SerializationUtility.DeserializeValue<Dictionary<long, BaseNode>>(nodesStr, DataFormat.Binary);
-        connections = Sirenix.Serialization.SerializationUtility.DeserializeValue<List<BaseConnection>>(connectionsStr, DataFormat.Binary);
-        groups = Sirenix.Serialization.SerializationUtility.DeserializeValue<List<Group>>(groupsStr, DataFormat.Binary);
-
-        var graph = GraphView.ViewModel;
-        var nodeMaps = new Dictionary<long, BaseNodeProcessor>();
-
-        GraphView.ClearSelection();
-
-        foreach (var pair in nodes)
-        {
-            pair.Value.id = GraphProcessorUtil.GenerateId();
-            pair.Value.position += new InternalVector2Int(50, 50);
-            var vm = ViewModelFactory.ProduceViewModel(pair.Value) as BaseNodeProcessor;
-            GraphView.Context.Do(new AddNodeCommand(graph, vm));
-            nodeMaps[pair.Key] = vm;
-            GraphView.AddToSelection(GraphView.NodeViews[vm.ID]);
-        }
-
-        foreach (var connection in connections)
-        {
-            if (nodeMaps.TryGetValue(connection.fromNode, out var from))
-                connection.fromNode = from.ID;
-
-            if (nodeMaps.TryGetValue(connection.toNode, out var to))
-                connection.toNode = to.ID;
-
-            var vm = ViewModelFactory.ProduceViewModel(connection) as BaseConnectionProcessor;
-            GraphView.AddToSelection(GraphView.ConnectionViews[vm]);
-        }
-
-        foreach (var group in groups)
-        {
-            for (int i = group.nodes.Count - 1; i >= 0; i--)
-            {
-                if (nodeMaps.TryGetValue(group.nodes[i], out var node))
-                    group.nodes[i] = node.ID;
-                else
-                    group.nodes.RemoveAt(i);
-            }
-
-            group.id = GraphProcessorUtil.GenerateId();
-            GraphView.Context.Do(new AddGroupCommand(graph, group));
-            GraphView.AddToSelection(GraphView.GroupViews[group.id]);
-        }
     }
 }
 #endif

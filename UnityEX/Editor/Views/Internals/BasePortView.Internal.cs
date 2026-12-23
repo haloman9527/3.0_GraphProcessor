@@ -86,11 +86,17 @@ namespace Atom.GraphProcessor.Editors
         internal void Init(bool preview)
         {
             this.portName = ViewModel.Name;
-            if (ViewModel.DisplayName != null) PortLabel.text = ViewModel.DisplayName;
+            PortLabel.text = ViewModel.DisplayName ?? ViewModel.Name;
             RefreshPortDescription();
 
-            if (ViewModel.HideLabel)
-                this.PortLabel.AddToClassList("hidden");
+            if (ViewModel.IsPlaceholder)
+            {
+                this.RemoveManipulator(m_EdgeConnector);
+                AddToClassList("gp-missing-port");
+                PortLabel.style.color = BlueprintArt.ColorOf("#ff827a");
+                PortLabel.text = "⚠ " + PortLabel.text;
+            }
+            RefreshLabelVisibility();
 
             if (!preview)
             {
@@ -103,15 +109,15 @@ namespace Atom.GraphProcessor.Editors
             }
             InitConnector();
             InitValueControls(preview);
-            if (ViewModel.IsVariablePin)
+            if (ViewModel.IsDynamicPort)
             {
                 var remove = new Button(preview ? null : () => GraphView.Context.Do(new GraphEditCommand(GraphView.ViewModel,
-                    new[] { GraphEdit.RemovePin(ViewModel) }))) { name = "RemovePin-" + ViewModel.Name, text = "−", tooltip = "移除此端口及连线，可撤销" };
-                remove.AddToClassList("gp-pin-remove");
+                    new[] { GraphEdit.RemoveDynamicPort(ViewModel) }))) { name = "RemoveDynamicPort-" + ViewModel.Name, text = "−", tooltip = "移除此端口及连线，可撤销" };
+                remove.AddToClassList("gp-dynamic-port-remove");
                 Add(remove);
             }
             RefreshDynamic();
-            if (!preview) DoInit();
+            if (!preview && !ViewModel.IsPlaceholder) DoInit();
         }
 
         public void UnInit()
@@ -128,7 +134,7 @@ namespace Atom.GraphProcessor.Editors
             ViewModel.OnConnectionChanged -= RefreshDefault;
             if (readDefault != null) GraphView.Context.Unwatch(watchedNode, RefreshValue);
             UnregisterCallback<MouseDownEvent>(OnAltClick, TrickleDown.TrickleDown);
-            this.DoUnInit();
+            if (!ViewModel.IsPlaceholder) this.DoUnInit();
         }
 
         #endregion
@@ -140,6 +146,12 @@ namespace Atom.GraphProcessor.Editors
         private Label sourceLabel;
         private Action readDefault;
         private long watchedNode;
+
+        private void RefreshLabelVisibility()
+        {
+            // 异常端口始终保留警告文字，便于定位和修复。
+            PortLabel.EnableInClassList("hidden", ViewModel.HideLabel && !ViewModel.IsPlaceholder);
+        }
 
         private void InitConnector()
         {
@@ -156,6 +168,8 @@ namespace Atom.GraphProcessor.Editors
 
         private void OnPortStyleResolved(CustomStyleResolvedEvent evt)
         {
+            if (!ViewModel.IsExecution && PortConverterRegistry.For(GraphView?.ViewModel).Style(ViewModel.PortType)?.Tint is InternalColor color)
+                portColor = color.ToColor();
             RefreshConnector();
         }
 
@@ -192,7 +206,6 @@ namespace Atom.GraphProcessor.Editors
                 if (defaultField is Atom.UIElements.IScrubbableVectorField vector)
                 {
                     defaultField.style.width = 72 * vector.Components.Count;
-                    this.node?.AddToClassList("gp-value-node");
                 }
                 Add(defaultField);
                 if (!preview) GraphView.Context.Watch(watchedNode = port.Owner.ID, RefreshValue);
@@ -238,7 +251,7 @@ namespace Atom.GraphProcessor.Editors
 
         private void RefreshValue(GraphChangeSet change)
         {
-            if (ViewModel.ValueMode == PortValueMode.OutputComputed || change.HasDirectChange(ViewModel.Owner.ID))
+            if (ViewModel.ValueMode == PortValueMode.OutputComputed || ViewModel.Owner.Definition?.HasInputConditions == true || change.HasDirectChange(ViewModel.Owner.ID))
                 readDefault?.Invoke();
         }
 
@@ -247,15 +260,28 @@ namespace Atom.GraphProcessor.Editors
             var port = ViewModel;
             if (port.IsConditional)
             {
-                style.display = port.IsActive || port.Connections.Count != 0 ? DisplayStyle.Flex : DisplayStyle.None;
+                var display = port.Condition != ConditionState.Inactive || port.Connections.Count != 0 ? DisplayStyle.Flex : DisplayStyle.None;
+                if (style.display.value != display)
+                {
+                    style.display = display;
+                    if (node is BaseNodeView view) view.RefreshPortRows();
+                }
                 style.opacity = port.IsActive ? 1f : .55f;
-                PortLabel.text = (port.DisplayName ?? port.Name) + (port.IsActive ? "" : "（停用）");
             }
-            if (port.IsWildcard) PortLabel.text = port.Name + " · " + (port.PortType == typeof(object) ? "通配" : port.PortType.Name);
+            if (port.IsConditional || port.IsWildcard)
+            {
+                var label = port.DisplayName ?? port.Name;
+                if (port.IsWildcard) label += " · " + (port.PortType == typeof(object) ? "通配" : port.PortType.Name);
+                var state = port.Condition;
+                PortLabel.text = label + (state == ConditionState.Error ? "（条件错误）" : state == ConditionState.Runtime ? "（运行时）" : state == ConditionState.Inactive ? "（停用）" : "");
+                PortLabel.EnableInClassList("gp-error", state == ConditionState.Error);
+                PortLabel.tooltip = port.ConditionError ?? label;
+            }
         }
 
         private void RefreshConnector()
         {
+            if (ViewModel.IsPlaceholder) portColor = BlueprintArt.ColorOf("#ff655f");
             bool used = ViewModel.Connections.Count != 0;
             EnableInClassList("gp-connected", used);
             CapIconBG.style.borderLeftColor = CapIconBG.style.borderRightColor = portColor;
@@ -276,14 +302,40 @@ namespace Atom.GraphProcessor.Editors
             readDefault();
         }
 
+        internal void ShowCompatibility(bool allowed, PortTypeCompatibility match)
+        {
+            EnableInClassList("port-compatible", allowed);
+            EnableInClassList("gp-rejected", !allowed);
+            EnableInClassList("gp-convert", allowed && match.Kind == PortConversionKind.Explicit);
+            if (!allowed) tooltip = match.Reason ?? "端口不兼容或当前图禁止此连接。";
+            else if (match.Kind == PortConversionKind.Implicit) tooltip = "自动转换 · " + match.Converter.Label + " " + match.Reason;
+            else if (match.Kind == PortConversionKind.Explicit) tooltip = "松开后选择转换方式";
+        }
+
+        internal void ClearCompatibility()
+        {
+            RemoveFromClassList("port-compatible");
+            RemoveFromClassList("gp-rejected");
+            RemoveFromClassList("gp-convert");
+            RefreshPortDescription();
+        }
+
         private void RefreshPortDescription()
         {
             var directionText = ViewModel.Direction.IsInput() ? "输入" : "输出";
             var capacityText = ViewModel.Capacity == BasePort.Capacity.Single ? "单连接" : "多连接";
-            var typeName = ViewModel.PortType.Name;
-            visualClass = "port-" + typeName;
+            var appearance = ViewModel.IsExecution ? null : PortConverterRegistry.For(GraphView?.ViewModel).Style(ViewModel.PortType);
+            var typeName = ViewModel.IsPlaceholder ? ViewModel.TypeKey : appearance?.Name ?? ViewModel.PortType.Name;
+            visualClass = "port-" + ViewModel.PortType.Name;
+            if (appearance?.Tint is InternalColor color) portColor = color.ToColor();
+            Icon.style.display = string.IsNullOrEmpty(appearance?.Glyph) ? DisplayStyle.None : DisplayStyle.Flex;
+            if (!string.IsNullOrEmpty(appearance?.Glyph)) BlueprintArt.Icon(Icon, appearance.Glyph, 14);
             var kind = ViewModel.IsExecution ? "执行" : "数据 · " + typeName;
             tooltip = $"{ViewModel.Name} · {directionText} · {kind} · {capacityText}";
+            if (!string.IsNullOrEmpty(ViewModel.Description)) tooltip += "\n" + ViewModel.Description;
+            if (ViewModel.IsPlaceholder) tooltip += ViewModel.Status == PortStatus.Orphaned
+                ? "\n端口声明已移除，右键修复" : "\n节点声明缺失，恢复脚本后重新加载";
+            PortLabel.tooltip = tooltip;
         }
 
         private void OnViewModelChanged(object sender, PropertyChangedEventArgs e)
@@ -291,6 +343,11 @@ namespace Atom.GraphProcessor.Editors
             var port = sender as PortProcessor;
             switch (e.PropertyName)
             {
+                case nameof(PortProcessor.DisplayName):
+                    PortLabel.text = port.DisplayName ?? port.Name;
+                    RefreshDynamic();
+                    RefreshPortDescription();
+                    break;
                 case nameof(PortProcessor.IsActive):
                     RefreshDynamic();
                     break;
@@ -305,10 +362,7 @@ namespace Atom.GraphProcessor.Editors
                 case "m_HideLabel":
                 case "hideLabel":
                 {
-                    if (port.HideLabel)
-                        PortLabel.AddToClassList("hidden");
-                    else
-                        PortLabel.RemoveFromClassList("hidden");
+                    RefreshLabelVisibility();
                     break;
                 }
             }
@@ -316,7 +370,7 @@ namespace Atom.GraphProcessor.Editors
 
         private void OnMouseDown(MouseDownEvent evt)
         {
-            if (evt.button != 0)
+            if (evt.button != 0 || ViewModel.IsPlaceholder)
                 return;
             GraphView?.ShowPortCompatibilityPreview(this);
         }

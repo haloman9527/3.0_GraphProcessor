@@ -2,7 +2,7 @@
 #if UNITY_EDITOR
 namespace Atom.GraphProcessor.Editors
 {
-    [CustomView(typeof(BaseNode))]
+    [CustomView(typeof(GraphNodeData))]
     public class DefaultNodeView : BaseNodeView
     {
         

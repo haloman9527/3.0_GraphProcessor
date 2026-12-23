@@ -1,53 +1,25 @@
 using System.Collections.Generic;
-#if UNITY_5_3_OR_NEWER
-using UnityEngine;
-#endif
 
 namespace Atom.GraphProcessor
 {
-    public static class DataflowPorts
+    public sealed partial class GraphEvaluationContext
     {
-        public static object GetConnectionValue(this PortProcessor port) => port.GetConnectionValue<object>();
+        // 供节点内部取值，失败会沿当前求值链传播，根调用通过 TryRead 检查结果。
+        public T Read<T>(PortProcessor port) => TryRead(port, out T value) ? value : default;
 
-        public static T GetConnectionValue<T>(this PortProcessor port)
+        public IEnumerable<T> ReadAll<T>(PortProcessor port)
         {
-            var current = GraphEvaluationContext.Current;
-            var context = current ?? new GraphEvaluationContext();
-            if (context.TryRead(port, out T value))
-                return value;
-
-            // 兼容旧接口的默认返回值，只有根调用负责记录失败，嵌套调用将失败传回上下文。
-            if (current == null)
-            {
-                port.Owner?.Owner?.ReportDiagnostic(context.LastError);
-#if UNITY_5_3_OR_NEWER
-                Debug.LogError(context.LastError);
-#endif
-            }
-            return default;
-        }
-
-        public static IEnumerable<object> GetConnectionValues(this PortProcessor port) => port.GetConnectionValues<object>();
-
-        public static IEnumerable<T> GetConnectionValues<T>(this PortProcessor port)
-        {
-            var current = GraphEvaluationContext.Current;
-            var context = current ?? new GraphEvaluationContext();
+            // 一次枚举共享同一调用，提前退出时迭代器也会释放作用域。
+            using var scope = EnterRead();
+            if (!IsPortActive(port)) yield break;
             foreach (var connection in port.Connections)
             {
-                if (!connection.IsActive) continue;
                 var source = port.Direction.IsInput() ? connection.FromPort : connection.ToPort;
-                if (!GraphEvaluationContext.CanRead<T>(source))
+                if (!IsPortActive(source) || !GraphEvaluationContext.CanRead<T>(source))
                     continue;
-                if (context.TryEvaluate(source, out T value))
+                if (TryReadSource(port, source, out T value))
                     yield return value;
-                else if (current == null)
-                {
-                    port.Owner?.Owner?.ReportDiagnostic(context.LastError);
-#if UNITY_5_3_OR_NEWER
-                    Debug.LogError(context.LastError);
-#endif
-                }
+                else yield break;
             }
         }
     }

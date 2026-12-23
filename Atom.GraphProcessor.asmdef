@@ -1,18 +1,8 @@
 {
     "name": "Atom.GraphProcessor",
-    "rootNamespace": "",
     "references": [
-        "Atom.Lib",
-        "UnityEditor.UI",
-        "UnityEngine.UI"
+        "Atom.Lib"
     ],
     "includePlatforms": [],
-    "excludePlatforms": [],
-    "allowUnsafeCode": false,
-    "overrideReferences": false,
-    "precompiledReferences": [],
-    "autoReferenced": true,
-    "defineConstraints": [],
-    "versionDefines": [],
-    "noEngineReferences": false
+    "autoReferenced": true
 }

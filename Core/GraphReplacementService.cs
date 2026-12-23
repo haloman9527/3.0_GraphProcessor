@@ -34,32 +34,27 @@ namespace Atom.GraphProcessor
     {
         public static GraphReplacementPlan Analyze(BaseNodeProcessor source, string typeKey,
             IReadOnlyDictionary<string, string> ports = null, IReadOnlyDictionary<string, string> parameters = null)
-            => Analyze(source, (source?.Owner as IGraphProfile)?.Registry, typeKey, ports, parameters);
-
-        internal static GraphReplacementPlan Analyze(BaseNodeProcessor source, GraphNodeRegistry registry, string typeKey,
-            IReadOnlyDictionary<string, string> ports, IReadOnlyDictionary<string, string> parameters)
         {
             var graph = source?.Owner;
             if (graph == null || !graph.Nodes.TryGetValue(source.ID, out var active) || active != source)
                 throw new ArgumentException("待替换节点已失效。");
-            var original = registry?.Find(source.ModelType) ?? throw new ArgumentException("原节点未注册。");
-            var entry = registry.Find(typeKey) ?? throw new ArgumentException("目标节点未注册。");
+            var registry = graph.NodeDefinitions;
+            var original = source.Definition ?? registry?.Find(source.ModelType) ?? throw new ArgumentException("原节点未注册。");
+            var entry = registry?.Find(typeKey) ?? throw new ArgumentException("目标节点未注册。");
             if (entry.ModelType == source.ModelType || entry.ModelType == typeof(GraphVariableNode))
                 throw new ArgumentException("请选择不同的普通节点类型。");
             var model = entry.Create();
-            model.id = source.ID;
-            model.position = source.Position;
             var fields = original.Parameters.Values.ToDictionary(p => p.Name,
                 p => entry.Parameters.Values.Where(d => d.ValueType == p.ValueType).Select(d => d.Name).ToArray());
-            var values = Match(fields, parameters, name => entry.Find(name)?.Name, null, false);
+            var values = Match(fields, parameters, null, false);
             foreach (var pair in values)
                 if (pair.Value != null)
                     entry.Parameters[pair.Value].Set(model, GraphRuntimeUtil.CloneValue(original.Parameters[pair.Key].Read(source.Model)));
             // 先迁移参数，再按目标节点实际启用的端口计算候选。
-            var sample = graph.CreateProcessor(model);
+            var sample = graph.CreateProcessor(graph.CreateRecord(source.ID, model, source.Position));
             var connected = source.Ports.Values.Where(p => p.Connections.Count != 0).ToArray();
             var options = connected.ToDictionary(p => p.Name, p => sample.Ports.Values.Where(d => Compatible(p, d)).Select(d => d.Name).ToArray());
-            var mapped = Match(options, ports, name => entry.ResolvePort(name), name =>
+            var mapped = Match(options, ports, name =>
             {
                 var label = source.Ports[name].DisplayName ?? name;
                 var matches = options[name].Where(k => (sample.Ports[k].DisplayName ?? k) == label).ToArray();
@@ -87,7 +82,7 @@ namespace Atom.GraphProcessor
 
         // 全局分轮匹配，避免一个弱匹配抢走另一个端口的精确目标。
         private static Dictionary<string, string> Match(Dictionary<string, string[]> choices,
-            IReadOnlyDictionary<string, string> manual, Func<string, string> alias, Func<string, string> label, bool infer)
+            IReadOnlyDictionary<string, string> manual, Func<string, string> label, bool infer)
         {
             var result = new Dictionary<string, string>();
             var used = new HashSet<string>();
@@ -108,7 +103,6 @@ namespace Atom.GraphProcessor
             }
             Pass(name => name);
             if (label != null) Pass(label);
-            Pass(alias);
             if (infer) Pass(name =>
             {
                 var free = choices[name].Where(v => !used.Contains(v)).Take(2).ToArray();

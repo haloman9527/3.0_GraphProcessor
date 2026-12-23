@@ -18,7 +18,7 @@ namespace Atom.GraphProcessor
         public List<GraphChange> changes = new List<GraphChange>();
         public bool Changed => changes.Count != 0;
 
-        // 比较工作流可见的数据。忽略文档版本、节点存储次序和派生的端口连接计数。
+        // 比较工作流可见的数据。忽略节点存储次序和派生的端口连接计数，保留连线顺序变化。
         public static GraphDiff Between(GraphReport before, GraphReport after, bool layout = true)
         {
             if (before?.nodes == null || after?.nodes == null || before.connections == null || after.connections == null)
@@ -75,14 +75,14 @@ namespace Atom.GraphProcessor
                     continue;
                 }
                 if (a.type != b.type) result.changes.Add(new GraphChange { op = "replace", id = id, before = a.type, after = b.type });
-                if (a.ports.Any(p => p.variablePin) || b.ports.Any(p => p.variablePin))
+                if (a.ports.Any(p => p.dynamicPort) || b.ports.Any(p => p.dynamicPort))
                 {
-                    var oldPins = a.ports.Where(p => p.variablePin).Select(p => p.name).ToArray();
-                    var newPins = b.ports.Where(p => p.variablePin).Select(p => p.name).ToArray();
-                    if (!oldPins.Intersect(newPins).SequenceEqual(newPins.Intersect(oldPins)))
-                        result.changes.Add(new GraphChange { op = "reorderPins", id = id, before = oldPins, after = newPins });
-                    foreach (var pin in oldPins.Except(newPins)) result.changes.Add(new GraphChange { op = "removePin", id = id, parameter = pin });
-                    foreach (var pin in newPins.Except(oldPins)) result.changes.Add(new GraphChange { op = "addPin", id = id, parameter = pin });
+                    var oldDynamicPorts = a.ports.Where(p => p.dynamicPort).Select(p => p.name).ToArray();
+                    var newDynamicPorts = b.ports.Where(p => p.dynamicPort).Select(p => p.name).ToArray();
+                    if (!oldDynamicPorts.Intersect(newDynamicPorts).SequenceEqual(newDynamicPorts.Intersect(oldDynamicPorts)))
+                        result.changes.Add(new GraphChange { op = "reorderDynamicPorts", id = id, before = oldDynamicPorts, after = newDynamicPorts });
+                    foreach (var portId in oldDynamicPorts.Except(newDynamicPorts)) result.changes.Add(new GraphChange { op = "removeDynamicPort", id = id, parameter = portId });
+                    foreach (var portId in newDynamicPorts.Except(oldDynamicPorts)) result.changes.Add(new GraphChange { op = "addDynamicPort", id = id, parameter = portId });
                 }
                 if (layout && (a.x != b.x || a.y != b.y))
                     result.changes.Add(new GraphChange { op = "move", id = id, before = new[] { a.x, a.y }, after = new[] { b.x, b.y } });
@@ -99,7 +99,7 @@ namespace Atom.GraphProcessor
                 }
             }
             // 只比较共有边的相对次序，增删导致的整体偏移不算重排。
-            (string,string,string,string) Key(GraphLinkInfo e) => (e.from, e.fromPort, e.to, e.toPort);
+            string Key(GraphLinkInfo e) => e.id;
             var oldLinks = before.connections.Select((e,i) => (key: Key(e), i)).ToDictionary(p => p.key, p => p.i);
             var newLinks = after.connections.Select((e,i) => (key: Key(e), i)).ToDictionary(p => p.key, p => p.i);
             var common = new Queue<int>();
@@ -113,7 +113,14 @@ namespace Atom.GraphProcessor
             {
                 var e = after.connections[i];
                 if (!oldLinks.TryGetValue(Key(e), out var index)) result.changes.Add(new GraphChange { op = "connect", link = e, after = i });
-                else if (common.Dequeue() != index) result.changes.Add(new GraphChange { op = "reorder", link = e, before = index, after = i });
+                else
+                {
+                    var prior = before.connections[index];
+                    if (prior.from != e.from || prior.fromPort != e.fromPort || prior.to != e.to || prior.toPort != e.toPort)
+                        result.changes.Add(new GraphChange { op = "reconnect", link = e, before = prior, after = e });
+                    if (common.Dequeue() != index)
+                        result.changes.Add(new GraphChange { op = "reorder", link = e, before = index, after = i });
+                }
             }
             return result;
         }

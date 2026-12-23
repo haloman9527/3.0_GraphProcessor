@@ -22,20 +22,20 @@ using Sirenix.OdinInspector;
 using UnityEngine;
 
 [CreateAssetMenu]
-public class SampleGraphAsset : ScriptableObject, IGraphAsset
+public class SampleGraphAsset : ScriptableObject, ISubGraphAsset
 {
     [SerializeField]
-    private SampleGraph data;
-    
+    private Graph data = new Graph(new SampleGraph());
+
     public Type GraphType => typeof(SampleGraph);
 
-    public void SaveGraph(BaseGraph graph) => this.data = (SampleGraph)graph;
+    public void SaveGraph(Graph graph) => this.data = graph;
 
-    public BaseGraph LoadGraph() => data;
+    public Graph LoadGraph() => data;
 
     [Button]
     public void Reset()
     {
-        SaveGraph(new SampleGraph());
+        SaveGraph(new Graph(new SampleGraph()));
     }
 }

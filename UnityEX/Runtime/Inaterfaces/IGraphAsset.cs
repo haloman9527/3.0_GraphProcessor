@@ -21,8 +21,8 @@ namespace Atom.GraphProcessor
     {
         Type GraphType { get; }
         
-        void SaveGraph(BaseGraph graph);
+        void SaveGraph(Graph graph);
         
-        BaseGraph LoadGraph();
+        Graph LoadGraph();
     }
 }

@@ -26,18 +26,20 @@ namespace Atom.GraphProcessor
             public T Restore(T snapshot) => Capture(snapshot);
         }
 
-        private BaseNodeProcessor Resolve(BaseNode model)
+        private BaseNodeProcessor Resolve(GraphNodeData model)
         {
-            if (model == null || !Graph.Nodes.TryGetValue(model.id, out var node) || node.Model != model)
+            var node = Graph.FindNode(model);
+            if (node == null)
                 throw new ArgumentException("目标节点不属于当前文档。");
             return node;
         }
 
         // 只接受从参数出发的成员链。逐层回写结构体，重做时重新解析父对象。
         private ValueCommand<T> Property<TNode,T>(TNode model, Expression<Func<TNode,T>> select, IValueSnapshot<T> snapshot)
-            where TNode : BaseNode
+            where TNode : GraphNodeData
         {
-            if (model is GraphVariableNode) throw new ArgumentException("变量节点结构受保护，请通过 GraphVariables.Rebind 更换引用。");
+            if (model != null && GraphCapabilities.Rule(Graph, model)?.Restriction is string restriction)
+                throw new ArgumentException(restriction);
             var node = Resolve(model);
             var path = new Stack<MemberInfo>();
             Expression current = select.Body;
@@ -46,7 +48,7 @@ namespace Atom.GraphProcessor
                 path.Push(member.Member);
                 current = member.Expression;
             }
-            if (current != select.Parameters[0] || path.Count == 0 || path.Peek().DeclaringType == typeof(BaseNode))
+            if (current != select.Parameters[0] || path.Count == 0)
                 throw new ArgumentException("请选择节点业务属性，不能编辑 ID、位置或外部对象。");
             var chain = path.ToArray();
             for (int i = 0; i < chain.Length; i++)
@@ -82,7 +84,7 @@ namespace Atom.GraphProcessor
                 return (T)v;
             }
             var name = string.Join(".", chain.Select(m => m.Name));
-            var definition = (Graph as IGraphProfile)?.Registry.Find(model.GetType());
+            var definition = node.Definition ?? Graph.NodeDefinitions?.Find(model.GetType());
             // 嵌套写入只修改父参数的副本，沿用节点声明中的校验、通知和别名。
             var parent = chain.Length > 1 ? definition?.FindMember(chain[0].Name) : null;
             if (parent != null)
@@ -103,10 +105,10 @@ namespace Atom.GraphProcessor
         }
 
         public CommandResult SetValue<TNode,T>(TNode model, Expression<Func<TNode,T>> select, T value, IValueSnapshot<T> snapshot = null)
-            where TNode : BaseNode => Property(model, select, snapshot).Set(value);
+            where TNode : GraphNodeData => Property(model, select, snapshot).Set(value);
 
         public IGraphValueEdit<T> BeginValueEdit<TNode,T>(TNode model, Expression<Func<TNode,T>> select, IValueSnapshot<T> snapshot = null)
-            where TNode : BaseNode => Property(model, select, snapshot).Begin();
+            where TNode : GraphNodeData => Property(model, select, snapshot).Begin();
 
         public IGraphValueEdit<object> BeginVariableEdit(string id)
         {
@@ -119,13 +121,13 @@ namespace Atom.GraphProcessor
         public IGraphValueEdit<object> BeginParameterEdit(BaseNodeProcessor node, string name)
         {
             if (Resolve(node.Model) != node) throw new ArgumentException("目标处理器已失效。");
-            var p = (Graph as IGraphProfile)?.Registry.Find(node.ModelType)?.Find(name) ?? throw new ArgumentException("参数未注册。");
+            var p = (node.Definition ?? Graph.NodeDefinitions?.Find(node.ModelType))?.Find(name) ?? throw new ArgumentException("参数未注册。");
             return new ValueCommand<object>(this, node.Model, name, () => p.Read(node.Model), v => node.SetParameter(p, v), null).Begin();
         }
 
         // 修改的是独立副本。回调结束后只保留集合前后值，不保留调用方或控件。
         public CommandResult EditCollection<TNode,T>(TNode model, Expression<Func<TNode,T>> select, Action<T> edit, IValueSnapshot<T> snapshot = null)
-            where TNode : BaseNode where T : class, System.Collections.IEnumerable
+            where TNode : GraphNodeData where T : class, System.Collections.IEnumerable
         {
             var command = Property(model, select, snapshot);
             var copy = command.CopyCurrent();
@@ -137,7 +139,7 @@ namespace Atom.GraphProcessor
         {
             private readonly GraphEditSession owner;
             public override BaseGraphProcessor Target => owner.Graph;
-            private readonly BaseNode model;
+            private readonly GraphNodeData model;
             private readonly Func<T> read;
             private readonly Action<T> write;
             private readonly IValueSnapshot<T> snapshot;
@@ -147,14 +149,14 @@ namespace Atom.GraphProcessor
             private readonly string fieldName, variableId;
             private ChangeBuffer lastPreview;
             public override string Description { get; }
-            internal ValueCommand(GraphEditSession owner, BaseNode model, string name, Func<T> read, Action<T> write, IValueSnapshot<T> snapshot, string variableId = null)
+            internal ValueCommand(GraphEditSession owner, GraphNodeData model, string name, Func<T> read, Action<T> write, IValueSnapshot<T> snapshot, string variableId = null)
             {
                 this.owner = owner;
                 this.model = model;
                 this.read = read;
                 this.write = write;
                 this.snapshot = snapshot ?? Snapshot<T>.Default;
-                Description = model == null ? name : $"修改 #{model.id} · {name}";
+                Description = model == null ? name : $"修改 #{owner.Resolve(model).ID} · {name}";
                 fieldName = name;
                 this.variableId = variableId;
                 before = this.snapshot.Capture(read());

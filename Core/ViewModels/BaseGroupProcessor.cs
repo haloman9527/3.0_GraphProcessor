@@ -25,6 +25,8 @@ namespace Atom.GraphProcessor
     [ViewModel(typeof(Group))]
     public class GroupProcessor : ViewModel, IGraphElementProcessor, IGraphElementProcessor_Scope
     {
+        protected override void DispatchNotification(System.Action action) => GraphEditSession.Publish(Owner, action);
+
         #region Fileds
 
         private Group m_Model;
@@ -75,31 +77,31 @@ namespace Atom.GraphProcessor
         public string GroupName
         {
             get => Model.groupName;
-            set => SetFieldValue(ref Model.groupName, value, nameof(Model.groupName));
+            set { GraphEditSession.CheckElement(Owner, Model); SetFieldValue(ref Model.groupName, value, nameof(Model.groupName)); }
         }
 
         public InternalVector2Int Position
         {
             get => Model.position;
-            set => SetFieldValue(ref Model.position, value, nameof(Model.position));
+            set { GraphEditSession.CheckElement(Owner, Model); SetFieldValue(ref Model.position, value, nameof(Model.position)); }
         }
 
         public InternalVector2Int Size
         {
             get => Model.size;
-            set => SetFieldValue(ref Model.size, value, nameof(Model.size));
+            set { GraphEditSession.CheckElement(Owner, Model); SetFieldValue(ref Model.size, value, nameof(Model.size)); }
         }
 
         public bool ManualSize
         {
             get => Model.manualSize;
-            set => SetFieldValue(ref Model.manualSize, value, nameof(Model.manualSize));
+            set { GraphEditSession.CheckElement(Owner, Model); SetFieldValue(ref Model.manualSize, value, nameof(Model.manualSize)); }
         }
 
         public InternalColor BackgroundColor
         {
             get => Model.backgroundColor;
-            set => SetFieldValue(ref Model.backgroundColor, value, nameof(Model.backgroundColor));
+            set { GraphEditSession.CheckElement(Owner, Model); SetFieldValue(ref Model.backgroundColor, value, nameof(Model.backgroundColor)); }
         }
 
         #endregion

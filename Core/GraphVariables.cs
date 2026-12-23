@@ -5,6 +5,23 @@ namespace Atom.GraphProcessor
 {
     public static class GraphVariables
     {
+        internal static void Register(GraphFeatures features) => features.Node<GraphVariableNode>(
+            (graph, model) => GraphCapabilities.AllowsVariables(graph, model.write),
+            editRestriction: "变量节点结构受保护，请通过 GraphVariables.Rebind 更换引用。",
+            validate: (graph, node, result) =>
+            {
+                var link = (GraphVariableNode)node.Model;
+                if (link.write && !GraphCapabilities.AllowsVariables(graph, true)) result.Add("[UnsupportedWrite] 当前图不支持变量写入。");
+                if (!graph.TracksVariable(node, link.variableId) || node.GetPort("Value")?.PortType != GraphVariable.TypeOf(link.kind) ||
+                    node.GetPort("Value")?.Direction.IsInput() != link.write)
+                    result.Add($"[VariableMismatch] 节点 #{node.ID} 的变量索引或端口不一致。");
+            },
+            describe: (model, info) =>
+            {
+                var link = (GraphVariableNode)model;
+                info.parameters = new Dictionary<string, object> { ["variableId"] = link.variableId, ["write"] = link.write };
+            });
+
         public static VariableKind? KindOf(Type type)
         {
             foreach (VariableKind kind in Enum.GetValues(typeof(VariableKind)))
@@ -47,10 +64,10 @@ namespace Atom.GraphProcessor
         private static bool Compatible(GraphVariable value, GraphVariableNode node) =>
             value != null && value.kind == node.kind && (!node.write || !value.readOnly);
 
-        internal static bool IsValidReference(BaseGraphProcessor graph, GraphVariableNode node) =>
+        public static bool IsValidReference(BaseGraphProcessor graph, GraphVariableNode node) =>
             Compatible(Find(graph, node.variableId), node);
 
-        internal static void Validate(BaseGraph graph, GraphValidationResult result)
+        internal static void Validate(Graph graph, GraphValidationResult result)
         {
             if (graph.variables == null) return;
             var byId = new Dictionary<string, GraphVariable>(StringComparer.Ordinal);
@@ -70,9 +87,9 @@ namespace Atom.GraphProcessor
             }
             if (graph.nodes == null) return;
             foreach (var model in graph.nodes)
-                if (model is GraphVariableNode node && (string.IsNullOrEmpty(node.variableId) ||
+                if (model?.data is GraphVariableNode node && (string.IsNullOrEmpty(node.variableId) ||
                     !byId.TryGetValue(node.variableId, out var value) || !Compatible(value, node)))
-                    result.Add($"[InvalidVariableReference] 节点 #{node.id} 引用的变量不存在、类型不符或禁止写入。");
+                    result.Add($"[InvalidVariableReference] 节点 #{model.id} 引用的变量不存在、类型不符或禁止写入。", model.id, "Value");
         }
 
         private static void CheckType(GraphVariable value)
@@ -131,7 +148,7 @@ namespace Atom.GraphProcessor
             }
             foreach (var processor in graph.VariableUsers(id))
                 if (processor.Model is GraphVariableNode node && !Compatible(after, node))
-                    throw new InvalidOperationException($"节点 #{node.id} 正在引用该变量，请先移除不兼容的引用。");
+                    throw new InvalidOperationException($"节点 #{processor.ID} 正在引用该变量，请先移除不兼容的引用。");
 
             if (index < 0) index = list.Count;
             void Apply(GraphVariable value, bool insert)
@@ -179,9 +196,8 @@ namespace Atom.GraphProcessor
                 throw new ArgumentException("请选择当前图中方向匹配的数据端口。");
             var command = new CreateCommand();
             if (current == null) command.Add(Change(graph, variable.id, variable));
-            var model = new GraphVariableNode { id = GraphProcessorUtil.GenerateId(), position = position,
-                variableId = value.id, kind = value.kind, write = write };
-            var node = (BaseNodeProcessor)ViewModelFactory.ProduceViewModel(model);
+            var model = new GraphVariableNode { variableId = value.id, kind = value.kind, write = write };
+            var node = graph.CreateProcessor(graph.CreateRecord(GraphProcessorUtil.GenerateId(), model, position));
             var edits = new List<GraphEdit> { GraphEdit.Add(node) };
             if (source != null)
             {

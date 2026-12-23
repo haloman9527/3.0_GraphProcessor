@@ -9,14 +9,13 @@ namespace Atom.GraphProcessor.Editors
         public PropertyEditorRegistry Editors { get; set; } = PropertyEditorRegistry.Default;
         public BaseGraphWindow graphWindow { get; }
         public GraphEditSession Session { get; }
-        public ICommandService CommandService => Session;
         private readonly Dictionary<(BaseNodeProcessor,string), Action<object>> bindings = new Dictionary<(BaseNodeProcessor,string), Action<object>>();
         private bool disposed;
-        private GraphEvaluationContext preview;
+        private IGraphValuePreview preview;
 
         // 临时样本没有所属图，使用当前窗口的注册表补全参数定义。
         internal GraphNodeRegistry.Definition ResolveDefinition(BaseNodeProcessor node) =>
-            node.Definition ?? ((node.Owner ?? Session.Graph) as IGraphProfile)?.Registry?.Find(node.ModelType);
+            node.Definition ?? (node.Owner ?? Session.Graph)?.NodeDefinitions?.Find(node.ModelType);
 
         // 按节点分发，避免每个端口都监听会话的全局通知。
         private readonly Dictionary<long, Action<GraphChangeSet>> listeners = new Dictionary<long, Action<GraphChangeSet>>();
@@ -36,11 +35,18 @@ namespace Atom.GraphProcessor.Editors
         // 节点和检查器共用本轮预览结果。
         internal void Preview(PortProcessor output, UnityEngine.UIElements.Label label)
         {
-            preview ??= GraphEvaluationContext.CreatePreview();
+            preview ??= GraphValuePreview.Create(Session.Graph);
+            if (preview == null)
+            {
+                label.text = "—";
+                label.tooltip = "当前图未配置预览服务";
+                label.RemoveFromClassList("gp-error");
+                return;
+            }
             bool success = preview.TryPreview(output, out object value);
             label.text = success ? Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture) : "—";
             label.tooltip = success ? label.text : preview.LastError;
-            label.EnableInClassList("gp-error", !success);
+            label.EnableInClassList("gp-error", !success && !preview.PreviewRequiresRuntime);
         }
 
         public GraphViewContext(BaseGraphWindow window, GraphEditSession session)
@@ -76,7 +82,7 @@ namespace Atom.GraphProcessor.Editors
                 var (node, name) = pair.Key;
                 if (change.HasDirectChange(node.ID) && Session.Graph.Nodes.TryGetValue(node.ID, out var active) && node == active)
                 {
-                    try { pair.Value(((IGraphProfile)Session.Graph).Registry.Find(node.ModelType).Find(name).Read(node.Model)); }
+                    try { pair.Value(ResolveDefinition(node).Find(name).Read(node.Model)); }
                     catch (Exception error) { Session.ReportNotificationFailure(error); }
                 }
             }
@@ -96,9 +102,9 @@ namespace Atom.GraphProcessor.Editors
         {
             if (disposed) throw new ObjectDisposedException(nameof(GraphViewContext));
             var graph = Session.Graph;
-            if (!graph.Nodes.TryGetValue(node.ID, out var active) || active != node || !(graph is IGraphProfile profile))
+            if (!graph.Nodes.TryGetValue(node.ID, out var active) || active != node)
                 throw new ArgumentException("节点不属于当前可编辑图。");
-            var parameter = profile.Registry.Find(node.ModelType)?.Find(name) ?? throw new ArgumentException("参数未注册。");
+            var parameter = ResolveDefinition(node)?.Find(name) ?? throw new ArgumentException("参数未注册。");
             var after = parameter.Normalize(value);
             if (refresh != null) bindings[(node,name)] = refresh;
             var result = Session.Execute(new GraphEdit { op = "set", id = GraphWorkflow.Id(node.ID), parameter = name, value = after });
@@ -115,8 +121,8 @@ namespace Atom.GraphProcessor.Editors
         public GraphEditResult Apply(IReadOnlyList<GraphEdit> edits)
         {
             if (disposed) throw new ObjectDisposedException(nameof(GraphViewContext));
-            if (!(Session.Graph is IGraphProfile)) throw new InvalidOperationException("当前图未声明节点注册表。");
-            return Session.Execute(edits, graph => ((IGraphProfile)graph).Validate(false));
+            if (Session.Graph.NodeDefinitions == null) throw new InvalidOperationException("当前图未声明节点注册表。");
+            return Session.Execute(edits, graph => graph.Validate());
         }
 
         public void Do(Action execute, Action undo) => Do(new Atom.CommandService.ActionCommand(execute, undo));
@@ -134,8 +140,6 @@ namespace Atom.GraphProcessor.Editors
             return result;
         }
 
-        // 兼容旧调用方。每个手势显式提交，不再依赖帧结束。
-        public void FrameEnd() { }
     }
 }
 #endif

@@ -20,7 +20,7 @@ using Atom;
 using Atom.GraphProcessor;
 
 [System.Serializable]
-public class FloatNode : BaseNode
+public class FloatNode : GraphNodeData
 {
     public float num;
 }
@@ -48,14 +48,14 @@ public class FloatNodeProcessor : BaseNodeProcessor, IGetPortValue, IGetPortValu
         set => SetFieldValue(ref TModel.num, value, nameof(FloatNode.num));
     }
 
-    public FloatNodeProcessor(FloatNode model) : base(model, MathWorkflow.Registry.Find(typeof(FloatNode))) => TModel = model;
+    public FloatNodeProcessor(GraphNode record) : base(record, MathWorkflow.Registry.Find(typeof(FloatNode))) => TModel = (FloatNode)Model;
 
-    public object GetValue(string port)
+    public object GetValue(GraphEvaluationContext context, string port)
     {
         return TModel.num;
     }
 
-    float IGetPortValue<float>.GetValue(string port)
+    float IGetPortValue<float>.GetValue(GraphEvaluationContext context, string port)
     {
         return TModel.num;
     }

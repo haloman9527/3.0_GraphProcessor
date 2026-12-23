@@ -1,0 +1,9 @@
+{
+    "name": "Atom.GraphProcessor.Debugging",
+    "references": [
+        "Atom.Lib",
+        "Atom.GraphProcessor"
+    ],
+    "includePlatforms": [],
+    "autoReferenced": true
+}

@@ -18,6 +18,7 @@
 .port:hover > #connector, .port.port-compatible > #connector { background-color: rgba(124,214,255,0.22); }
 .port.port-source > #connector { background-color: rgba(255,194,95,0.34); }
 .port.gp-rejected > #connector { opacity: 0.24; }
+.port.gp-convert > #connector { background-color: rgba(255,194,95,0.38); }
 
 /* 数据口和执行口 */
 .port > #connector > #cap-icon-bg { position: absolute; width: 13px; height: 13px; border-radius: 8px; border-width: 2px; background-color: #23282f; }
@@ -56,37 +57,27 @@
 .port.gp-horizontal.gp-exec { height: 37px; margin-bottom: 4px; }
 .bp-card .port.gp-horizontal.gp-in { margin-left: -11px; }
 .bp-card .port.gp-horizontal.gp-out { margin-right: -11px; align-self: flex-end; }
-.bp-card .port.gp-horizontal > #type { color: #e4e7ed; font-size: 13px; margin: 0 6px 0 12px; }
+.bp-card .port.gp-horizontal > #type { color: #f3f6ff; font-size: 13px; margin: 0 6px 0 12px; }
 .bp-card .port.gp-horizontal.gp-out > #type { margin: 0 11px 0 0; }
 
 /* 纵向布局 */
 .port.vertical { height: auto; min-width: 28px; }
 .port.vertical.gp-in { flex-direction: column; align-self: flex-start; margin-top: -11px; }
 .port.vertical.gp-out { flex-direction: column-reverse; align-self: flex-end; margin-bottom: -11px; }
-.port.vertical > #type { display: none; }
 .port.vertical.gp-exec { min-width: 72px; }
-.port.vertical.gp-exec.gp-out > #type { display: flex; margin: 0; padding: 0 6px; color: #dce2eb; font-size: 12px; -unity-text-align: middle-center; }
+.port.vertical > #type { display: flex; margin: 0; padding: 0 6px; color: #dce2eb; font-size: 12px; -unity-text-align: middle-center; }
+.port > #type.hidden { display: none; }
 .port.vertical.gp-exec > #connector > .gp-exec-arrow { rotate: 90deg; }
 
 /* 内联输入、来源和结果 */
 .port .gp-inline, .port .gp-source { width: 82px; height: 23px; min-width: 0; margin: 0 5px; flex-shrink: 0; }
 .port .gp-inline .unity-base-field__input { min-width: 0; margin: 0; padding: 1px 4px; }
 .port .gp-source { color: #9ee6bf; font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
-
-.bp-card .port .gp-inline { width: 92px; height: 26px; margin: 0 0 0 4px; }
-.bp-card .port .gp-source { margin-left: 6px; border-color: #38504a; color: #a1e5bd; background-color: #2e3d3c; height: 23px; width: 79px; }
+.bp-card .port .gp-inline { width: 92px; height: 26px; margin: 0 6px; }
+.bp-card .port .gp-source { margin: 0 6px; border-color: #38504a; color: #a1e5bd; background-color: #2e3d3c; height: 23px; width: 92px; }
 .bp-card .port .gp-inline .unity-base-field__input { height: 26px; }
-
 .port .gp-source { flex-direction: row; align-items: center; justify-content: center; padding: 0 4px; }
 .port .gp-source Label { padding: 0; margin: 0 0 0 5px; font-size: 11px; color: #a1e5bd; overflow: hidden; text-overflow: ellipsis; }
 .port .gp-inline.atom-number .unity-base-field__input { padding-left: 24px; font-size: 13px; }
-.bp-card .port.gp-horizontal > #type { color: #f3f6ff; }
-.gp-value-node .port.gp-horizontal { height: 35px; }
-.gp-value-node .port.gp-horizontal > #type { font-size: 13px; margin: 0 6px 0 12px; }
-.gp-value-node .port.gp-horizontal.gp-out > #type { margin: 0 11px 0 6px; }
-.gp-value-node .port.gp-horizontal.gp-out { align-self: flex-end; }
-.gp-value-node .port .gp-inline { width: 92px; height: 26px; margin: 0 6px; }
-.gp-value-node .port .gp-inline .unity-base-field__input { height: 26px; }
-.gp-value-node .port .gp-source { width: 92px; height: 23px; border-color: #38504a; background-color: #2e3d3c; margin: 0 6px; }
-.gp-value-node .port.gp-out .gp-inline { margin-left: 19px; }
+.bp-card .port.gp-out .gp-inline { margin-left: 19px; }
 .port .gp-result { width: 65px; margin: 0 12px 0 4px; padding: 0 5px; overflow: hidden; text-overflow: ellipsis; -unity-text-align: middle-right; }

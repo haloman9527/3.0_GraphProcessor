@@ -55,7 +55,7 @@ namespace Atom.GraphProcessor.Editors
                 {
                     continue;
                 }
-                if (!script.GetClass().IsSubclassOf(typeof(BaseNode)))
+                if (!script.GetClass().IsSubclassOf(typeof(GraphNodeData)))
                 {
                     continue;
                 }

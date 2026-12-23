@@ -6,7 +6,7 @@ namespace Atom.GraphProcessor.Examples
 {
     // 只用于检查内置检查器的绘制、历史记录和 Unity 资产往返。
     [Serializable]
-    public sealed class ComplexPropertyDemoNode : BaseNode
+    public sealed class ComplexPropertyDemoNode : GraphNodeData
     {
         [Serializable]
         public struct DamageRange
@@ -32,9 +32,42 @@ namespace Atom.GraphProcessor.Examples
             public float multiplier = 1f;
         }
 
+#if UNITY_EDITOR
+        [Newtonsoft.Json.JsonConverter(typeof(EffectConverter))]
+#endif
         [Serializable] public abstract class Effect { public float duration = 2f; }
         [Serializable] public sealed class Slow : Effect { public float ratio = .35f; }
         [Serializable] public sealed class Shield : Effect { public int absorption = 150; }
+
+#if UNITY_EDITOR
+        // 使用固定的效果标识，禁止根据外部文档中的类型名称创建对象。
+        public sealed class EffectConverter : Newtonsoft.Json.JsonConverter
+        {
+            public override bool CanConvert(Type type) => typeof(Effect).IsAssignableFrom(type);
+            public override void WriteJson(Newtonsoft.Json.JsonWriter writer, object value, Newtonsoft.Json.JsonSerializer serializer)
+            {
+                var record = new Newtonsoft.Json.Linq.JObject { ["duration"] = ((Effect)value).duration };
+                if (value is Slow slow) { record["kind"] = "slow"; record["ratio"] = slow.ratio; }
+                else if (value is Shield shield) { record["kind"] = "shield"; record["absorption"] = shield.absorption; }
+                else throw new FormatException("未注册的效果类型。");
+                record.WriteTo(writer);
+            }
+            public override object ReadJson(Newtonsoft.Json.JsonReader reader, Type type, object value, Newtonsoft.Json.JsonSerializer serializer)
+            {
+                if (reader.TokenType == Newtonsoft.Json.JsonToken.Null) return null;
+                var record = Newtonsoft.Json.Linq.JObject.Load(reader);
+                Effect effect = (string)record["kind"] switch
+                {
+                    "slow" => new Slow(), "shield" => new Shield(),
+                    _ => throw new FormatException("未知的效果类型。")
+                };
+                record.Remove("kind");
+                using var fields = record.CreateReader();
+                serializer.Populate(fields, effect);
+                return effect;
+            }
+        }
+#endif
 
         [Serializable]
         public sealed class EffectSet

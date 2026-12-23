@@ -19,17 +19,15 @@ using System;
 using System.Collections.Generic;
 
 [Serializable]
-public class SampleGraph : BaseGraph { }
+public class SampleGraph : GraphData { }
 
 [ViewModel(typeof(SampleGraph))]
-public class SampleGraphProcessor : BaseGraphProcessor, IGraphProfile, IGraphExporter, IGraphOperations
+public class SampleGraphProcessor : BaseGraphProcessor, IGraphOperations, ISubGraphRunner
 {
-    public SampleGraphProcessor(BaseGraph model) : base(model) { }
+    public SampleGraphProcessor(Graph model) : base(model) { }
 
-    public string Kind => "math";
-    public GraphNodeRegistry Registry => MathWorkflow.Registry;
-    public GraphReport Validate(bool includeTopology) => MathWorkflow.Validate(this, includeTopology);
-    public object ExportDocument() => MathDocument.Export(this);
+    public GraphReport RunSubGraph(GraphEvaluationContext context) => MathWorkflow.Run(this, context).report;
+    public override GraphNodeRegistry NodeDefinitions => MathWorkflow.Registry;
     public IReadOnlyList<string> Operations { get; } = Array.AsReadOnly(new[] { "run" });
     public object Execute(string operation, out GraphReport report)
     {
@@ -42,7 +40,7 @@ public class SampleGraphProcessor : BaseGraphProcessor, IGraphProfile, IGraphExp
     public override GraphValidationResult ValidateModel()
     {
         var result = base.ValidateModel();
-        // 历史图也检查环，保留原始边供定位。按入度消除无环节点，避免深递归。
+        // 加载时检查环，保留原始边供定位。按入度消除无环节点，避免深递归。
         var degree = new Dictionary<long, int>();
         var sources = new Queue<BaseNodeProcessor>();
         foreach (var node in Nodes.Values)

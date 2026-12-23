@@ -30,13 +30,13 @@ namespace Atom.GraphProcessor.Editors
             if (selected.Length > 1)
                 evt.menu.AppendAction($"布局所选节点 ({selected.Length})", _ => PreviewEdit("选区布局", new GraphEdit
                     { op = "layout", ids = selected.Select(n => GraphWorkflow.Id(n.ID)).ToArray() }));
-            if (!(window.GraphProcessor is IGraphProfile profile) || !(evt.target is VisualElement target)) return;
+            if (window.GraphProcessor.NodeDefinitions == null || !(evt.target is VisualElement target)) return;
             var node = (target as BaseNodeView ?? target.GetFirstAncestorOfType<BaseNodeView>())?.ViewModel;
             var edge = (target as BaseConnectionView ?? target.GetFirstAncestorOfType<BaseConnectionView>())?.ViewModel;
             var point = evt.mousePosition;
-            if (node != null && profile.Registry.Find(node.ModelType) != null && node.ModelType != typeof(GraphVariableNode))
+            if (node != null && window.Context.ResolveDefinition(node) != null && node.ModelType != typeof(GraphVariableNode))
                 evt.menu.AppendAction("替换节点…", _ => window.Library.OpenReplacement(node, point));
-            if (edge != null && edge.Model.GetType() == typeof(BaseConnection))
+            if (edge != null && edge.Model.data == null)
                 evt.menu.AppendAction("在线上插入…", _ => window.Library.OpenInsertion(edge, point));
         }
 
@@ -50,9 +50,10 @@ namespace Atom.GraphProcessor.Editors
         {
             string Value(object v) => v is int[] xy ? $"({xy[0]}, {xy[1]})" : v?.ToString() ?? "—";
             var path = change.link;
-            if (change.op == "addPin" || change.op == "removePin")
-                return $"{(change.op == "addPin" ? "添加端口" : "移除端口")} #{change.id} · {change.parameter}";
-            if (path != null) return (change.op == "connect" ? "+ 连接" : change.op == "disconnect" ? "− 断开" : "调整顺序") +
+            if (change.op == "reorderDynamicPorts") return $"调整动态端口顺序 #{change.id}";
+            if (change.op == "addDynamicPort" || change.op == "removeDynamicPort")
+                return $"{(change.op == "addDynamicPort" ? "添加端口" : "移除端口")} #{change.id} · {change.parameter}";
+            if (path != null) return (change.op == "connect" ? "+ 连接" : change.op == "disconnect" ? "− 断开" : change.op == "reconnect" ? "更改端点" : "调整顺序") +
                 $"   {path.from}.{path.fromPort} → {path.to}.{path.toPort}";
             if (change.before is GraphNodeInfo removed) return $"− 移除   {removed.type}   #{removed.id}";
             if (change.after is GraphNodeInfo node) return $"+ 新增   {node.type}   #{node.id}   ({node.x}, {node.y})";
@@ -95,16 +96,14 @@ namespace Atom.GraphProcessor.Editors
                     throw new InvalidOperationException("资产存在缺失类型，请先恢复脚本或类型映射。");
                 var data = window.GraphAsset?.LoadGraph();
                 if (data == null) throw new InvalidOperationException("没有可比较的图资产。");
-                var original = (BaseGraphProcessor)ViewModelFactory.ProduceViewModel(GraphRuntimeUtil.Clone(data));
+                var original = GraphRuntimeUtil.Clone(data).CreateProcessor();
                 var before = GraphWorkflow.Inspect(original);
                 var after = GraphWorkflow.Inspect(window.GraphProcessor);
                 if (!before.IsValid || !after.IsValid) throw new InvalidOperationException("图结构异常，请先查看诊断。");
                 var diff = GraphDiff.Between(before, after);
                 info.text = $"{diff.changes.Count} 项差异 · 节点、注册参数、位置、连线、黑板、分组和便签";
-                if (original.Upgrades.Count != 0) info.text += $" · {original.Upgrades.Count} 项加载升级";
                 var list = new ScrollView();
                 panel.Add(list);
-                foreach (var upgrade in original.Upgrades) list.Add(new Label("升级 · " + upgrade) { enableRichText = false });
                 ShowChanges(list, diff);
             }
             catch (Exception ex)
@@ -124,7 +123,9 @@ namespace Atom.GraphProcessor.Editors
                 Math.Max(Pixels(box.height), Pixels(border.height)));
         }
 
-        internal void PreviewEdit(string title, GraphEdit edit)
+        internal void PreviewEdit(string title, GraphEdit edit) => PreviewBatch(title, new[] { edit });
+
+        internal void PreviewBatch(string title, IReadOnlyList<GraphEdit> batch)
         {
             ClosePreview();
             var graph = window.GraphProcessor;
@@ -151,21 +152,22 @@ namespace Atom.GraphProcessor.Editors
             {
                 var before = GraphWorkflow.Inspect(graph);
                 if (!before.IsValid) { Report(before); return; }
-                edit = edit.Copy();
-                if (edit.op == "layout")
+                if (batch.Count == 0) { info.text = "没有变化"; return; }
+                var edits = batch.Select(item => item.Copy()).ToArray();
+                foreach (var edit in edits.Where(item => item.op == "layout"))
                 {
                     var ids = edit.ids?.Select(GraphTransaction.ParseId) ?? window.GraphView.NodeViews.Keys;
                     edit.layoutSizes = ids.Distinct().Where(window.GraphView.NodeViews.ContainsKey)
                         .ToDictionary(id => id, id => MeasureNode(window.GraphView.NodeViews[id]));
                 }
-                var edits = new[] { edit };
                 var result = window.Context.Session.Preview(edits);
                 if (result.Graph == null) { Report(result.Report); return; }
                 var diff = result.Diff;
                 info.text = diff.Changed ? $"{diff.changes.Count} 项变化 · 可一次撤销" : "没有变化";
                 if (!diff.Changed) return;
-                if (edit.op == "replace") list.Add(new Label("检查参数和端口映射，保留原位置及分组。"));
-                if (edit.op == "insert") list.Add(new Label("应用后可继续连接其他输入。"));
+                var single = edits.Length == 1 ? edits[0] : null;
+                if (single?.op == "replace") list.Add(new Label("检查参数和端口映射，保留原位置及分组。"));
+                if (single?.op == "insert") list.Add(new Label("应用后可继续连接其他输入。"));
                 ShowChanges(list, diff);
                 var apply = new Button { text = "应用", name = "ApplyEdit" };
                 apply.clicked += () =>
@@ -183,7 +185,7 @@ namespace Atom.GraphProcessor.Editors
                     ClosePreview();
                     window.RefreshInspectorPanel();
                     window.Toolbar.RefreshStatus();
-                    if (edit.op == "layout" && edit.ids == null) window.GraphView.FrameAll();
+                    if (single?.op == "layout" && single.ids == null) window.GraphView.FrameAll();
                 };
                 footer.Add(apply);
             }

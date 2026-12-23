@@ -29,10 +29,10 @@ namespace Atom.GraphProcessor.Editors
             if (!string.IsNullOrEmpty(message))
                 Debug.LogWarning(message);
 
-            var graph = ViewModelFactory.ProduceViewModel(graphData) as BaseGraphProcessor;
+            var graph = graphData.CreateProcessor();
             if (graph == null)
             {
-                Debug.LogError($"No graph processor is registered for graph type {graphData.GetType().Name}.");
+                Debug.LogError($"No graph processor is registered for graph type {graphData.data?.GetType().Name ?? "<missing>"}.");
                 return null;
             }
 
@@ -77,15 +77,17 @@ namespace Atom.GraphProcessor.Editors
             if (session.IsEditing || session.IsApplying || session.IsNotifying) return "请先结束当前编辑。";
             if (!newFile && NeedsFirstSave) return "尚未关联磁盘资产，请先另存为。";
             if (!newFile && window.GraphAsset is Object missing && !missing) return "原资产已删除，请另存为。";
+            if (window.GraphProcessor.QuarantinedConnections.Count > 0)
+                return "存在异常连线。请右键标记的端口修复，或恢复节点脚本后重新加载。";
             if (window.GraphProcessor.HasUnresolvedIssues) return "加载时发现无法还原的记录，已保护原资产。请修复原始记录后重新加载。";
             if (window.UnityGraphAsset && UnityEditor.SerializationUtility.HasManagedReferencesWithMissingTypes(window.UnityGraphAsset))
                 return "资产中存在缺失类型，请先恢复脚本或类型映射。";
             if (!newFile && Conflicted) return "磁盘资产或其依赖已更新，请先核对外部修改。";
             if (!newFile && window.UnityGraphAsset && EditorUtility.IsPersistent(window.UnityGraphAsset) && !AssetDatabase.IsOpenForEdit(window.UnityGraphAsset))
                 return "资产只读，请检查版本控制和写入权限。";
-            if (window.GraphProcessor is IGraphProfile profile)
+            if (window.GraphProcessor.NodeDefinitions != null)
                 foreach (var node in window.GraphProcessor.Nodes.Values)
-                    if (!GraphCapabilities.Accepts(window.GraphProcessor, node.Model, profile.Registry)) return $"节点 {node.ID} 未在当前图注册，请检查资产类型。";
+                    if (!GraphCapabilities.Accepts(window.GraphProcessor, node.Model)) return $"节点 {node.ID} 未在当前图注册，请检查资产类型。";
             var validation = window.GraphProcessor.ValidateModel();
             return validation.HasIssues ? validation.Messages[0] : null;
         }
@@ -118,6 +120,7 @@ namespace Atom.GraphProcessor.Editors
         {
             if (saving) { error = "正在保存图。"; return false; }
             saving = true;
+            bool written = false;
             try
             {
                 error = SaveBlockReason(path != null);
@@ -125,28 +128,50 @@ namespace Atom.GraphProcessor.Editors
                 var document = window.EditDocument;
                 var revision = document.Revision;
                 var model = document.Graph.Model;
+                foreach (var record in model.nodes)
+                {
+                    if (!(record.data is SubGraphNode call)) continue;
+                    if (!call.Asset || !EditorUtility.IsPersistent(call.Asset))
+                        throw new InvalidOperationException($"节点 #{record.id} 需要引用已保存的子图资产。");
+                    SubGraphProcessor.CheckReference(call.Asset, path == null ? window.GraphAsset : null);
+                }
+                document.Graph.CapturePortSnapshots();
                 var snapshot = GraphProcessorEditorUtil.Clone(model);
-                document.Graph.CaptureIdentities(snapshot);
+                document.Graph.ValidateSnapshot(snapshot);
                 if (snapshot.nodes.Count != model.nodes.Count || snapshot.connections.Count != model.connections.Count ||
                     snapshot.variables?.Count != model.variables.Count || snapshot.groups?.Count != model.groups.Count ||
                     snapshot.notes?.Count != model.notes.Count || GraphValidationUtil.Validate(snapshot).HasIssues)
                     throw new InvalidOperationException("序列化副本未通过校验，保留原资产。");
                 if (revision != document.Revision) throw new InvalidOperationException("生成快照期间工作图已变化。");
                 if (path == null) WriteExisting(snapshot);
-                else window.AssociateAsset(WriteNew(snapshot, path));
+                else
+                {
+                    var saved = WriteNew(snapshot, path);
+                    written = true;
+                    window.AssociateAsset(saved);
+                }
+                written = true;
                 CaptureVersion();
                 document.MarkSaved(revision);
+                window.NotifySubGraphSaved();
                 return true;
             }
             catch (Exception ex)
             {
+                if (written)
+                {
+                    error = null;
+                    Debug.LogWarning("图已写入，窗口状态或子图同步未完成。" + ex.Message);
+                    window.ShowNotification(new GUIContent("图已写入，请核对窗口和子图状态。"));
+                    return true;
+                }
                 error = "图未确认保存成功，保留工作副本。" + ex.Message;
                 return false;
             }
             finally { saving = false; }
         }
 
-        private void WriteExisting(BaseGraph snapshot)
+        private void WriteExisting(Graph snapshot)
         {
             var asset = window.GraphAsset;
             var target = window.UnityGraphAsset;
@@ -175,7 +200,7 @@ namespace Atom.GraphProcessor.Editors
             }
         }
 
-        private IGraphAsset WriteNew(BaseGraph snapshot, string path)
+        private IGraphAsset WriteNew(Graph snapshot, string path)
         {
             path = path.Replace('\\', '/');
             if (!path.StartsWith("Assets/", StringComparison.Ordinal) || !path.EndsWith(".asset", StringComparison.OrdinalIgnoreCase) ||
@@ -192,7 +217,7 @@ namespace Atom.GraphProcessor.Editors
             try
             {
                 var asset = (IGraphAsset)copy;
-                if (asset.GraphType != snapshot.GetType()) throw new InvalidOperationException("资产类型与工作图不匹配。");
+                if (asset.GraphType != snapshot.data?.GetType()) throw new InvalidOperationException("资产类型与工作图不匹配。");
                 copy.name = Path.GetFileNameWithoutExtension(path);
                 asset.SaveGraph(snapshot);
                 AssetDatabase.CreateAsset(copy, temp);

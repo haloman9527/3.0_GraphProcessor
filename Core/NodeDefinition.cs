@@ -15,7 +15,7 @@ namespace Atom.GraphProcessor
         internal abstract void Install(GraphNodeRegistry registry);
     }
 
-    public abstract class NodeDefinition<TNode> : NodeDefinition where TNode : BaseNode, new()
+    public abstract class NodeDefinition<TNode> : NodeDefinition where TNode : GraphNodeData, new()
     {
         protected abstract void Define(NodeBuilder<TNode> node);
         internal sealed override void Install(GraphNodeRegistry registry) => registry.Define<TNode>(Define);
@@ -58,45 +58,46 @@ namespace Atom.GraphProcessor
         public PortValueMode Mode { get; }
         public Parameter Parameter { get; }
         public bool IsExecution { get; }
-        public bool CachePerEvaluation { get; }
+        public EvaluationPolicy Policy { get; }
+        public bool HideLabel { get; }
 
         internal NodePortDefinition(string id, string label, Type type, Direction direction, Capacity capacity,
-            PortValueMode mode, Parameter binding, bool execution, bool cache)
+            PortValueMode mode, Parameter binding, bool execution, EvaluationPolicy policy, bool hideLabel)
         {
             Id = id;
             Label = label ?? id;
+            HideLabel = hideLabel;
             ValueType = type;
             Direction = direction;
             Capacity = capacity;
             Mode = mode;
             Parameter = binding;
             IsExecution = execution;
-            CachePerEvaluation = cache;
+            Policy = policy;
         }
 
-        internal Func<BaseNode,bool> Condition;
+        internal Func<GraphNodeData,bool> Condition;
+        internal InputCondition InputCondition;
         internal string TypeGroup;
         public bool Repeatable { get; internal set; }
-        internal PortProcessor Create(string pin = null)
+        internal PortProcessor Create(string portId = null, string label = null, bool? hideLabel = null)
         {
-            string name = pin ?? Id;
-            PortProcessor port = IsExecution ? new ExecutionPort(name, Direction, Capacity) : Direction.IsOutput()
-                ? new DataflowPort(name, Direction, Capacity, ValueType) { CachePerEvaluation = CachePerEvaluation }
+            string name = portId ?? Id;
+            PortProcessor port = !IsExecution && Direction.IsOutput()
+                ? new DataflowPort(name, Direction, Capacity, ValueType) { Policy = Policy }
                 : new PortProcessor(name, Direction, Capacity, ValueType);
             port.Template = this;
-            if (pin != null) port.DisplayName = Label + " · " + pin.Substring(Id.Length + 1, 5);
+            port.HideLabel = hideLabel ?? HideLabel;
             if (Mode != PortValueMode.None) port.BindValue(Mode, Parameter?.Name, Label);
+            else if (portId != null) port.DisplayName = string.IsNullOrWhiteSpace(label)
+                ? Label + " · " + portId.Substring(Id.Length + 1, 5) : label;
+            else port.DisplayName = Label;
             return port;
         }
 
-        private sealed class ExecutionPort : PortProcessor
-        {
-            public ExecutionPort(string id, Direction direction, Capacity capacity)
-                : base(id, direction, capacity, typeof(ExecutionSignal)) => IsExecution = true;
-        }
     }
 
-    public sealed partial class NodeBuilder<TNode> where TNode : BaseNode, new()
+    public sealed partial class NodeBuilder<TNode> where TNode : GraphNodeData, new()
     {
         private string key = typeof(TNode).Name;
         private string title, path, category, icon, tooltip;
@@ -124,41 +125,55 @@ namespace Atom.GraphProcessor
         }
 
         public NodeBuilder<TNode> Input<T>(string id, Expression<Func<TNode, T>> member, string label = null, string parameter = null,
-            Action<PropertyBuilder<TNode, T>> configure = null)
-            => Port(id, label, typeof(T), Direction.Left, Capacity.Single, PortValueMode.InputDefault, Bind(member, parameter, label, configure));
+            Action<PropertyBuilder<TNode, T>> configure = null, bool vertical = false, bool hideLabel = false)
+            => Port(id, label, typeof(T), InputSide(vertical), Capacity.Single, PortValueMode.InputDefault,
+                Bind(member, parameter, label, configure), hideLabel: hideLabel);
 
         public NodeBuilder<TNode> ConstantOutput<T>(Expression<Func<TNode, T>> member, string id = ConstValues.FLOW_OUT_PORT_NAME,
-            string label = null, string parameter = null, string parameterLabel = null, Action<PropertyBuilder<TNode, T>> configure = null)
-            => Port(id, label, typeof(T), Direction.Right, Capacity.Multi, PortValueMode.OutputConstant,
-                Bind(member, parameter, parameterLabel ?? label, configure), cache: true);
+            string label = null, string parameter = null, string parameterLabel = null, Action<PropertyBuilder<TNode, T>> configure = null,
+            bool vertical = false, bool hideLabel = false)
+            => Port(id, label, typeof(T), OutputSide(vertical), Capacity.Multi, PortValueMode.OutputConstant,
+                Bind(member, parameter, parameterLabel ?? label, configure), policy: EvaluationPolicy.Pure, hideLabel: hideLabel);
 
-        public NodeBuilder<TNode> Output<T>(string id, string label = null, bool cache = false)
-            => Port(id, label, typeof(T), Direction.Right, Capacity.Multi, PortValueMode.OutputComputed, cache: cache);
+        public NodeBuilder<TNode> Output<T>(string id, string label = null, bool vertical = false, bool hideLabel = false)
+            => Output<T>(id, EvaluationPolicy.Auto, label, vertical, hideLabel);
+
+        public NodeBuilder<TNode> Output<T>(string id, EvaluationPolicy policy, string label = null, bool vertical = false, bool hideLabel = false)
+        {
+            if (!Enum.IsDefined(typeof(EvaluationPolicy), policy)) throw new ArgumentOutOfRangeException(nameof(policy));
+            return Port(id, label, typeof(T), OutputSide(vertical), Capacity.Multi, PortValueMode.OutputComputed, policy: policy, hideLabel: hideLabel);
+        }
 
         // 结构或事件携带的数据由宿主传递，无需求值器计算输出。
-        public NodeBuilder<TNode> DataOutput<T>(string id, Capacity capacity = Capacity.Multi)
-            => Port(id, id, typeof(T), Direction.Right, capacity, PortValueMode.None);
+        public NodeBuilder<TNode> DataOutput<T>(string id, Capacity capacity = Capacity.Multi, bool vertical = false, string label = null, bool hideLabel = false)
+            => Port(id, label, typeof(T), OutputSide(vertical), capacity, PortValueMode.None, hideLabel: hideLabel);
 
-        public NodeBuilder<TNode> RequiredInput<T>(string id, Capacity capacity = Capacity.Single)
-            => Port(id, id, typeof(T), Direction.Left, capacity, PortValueMode.None);
-        public NodeBuilder<TNode> ExecutionInput(string id, Capacity capacity = Capacity.Single, bool vertical = false)
-            => Port(id, id, typeof(ExecutionSignal), vertical ? Direction.Top : Direction.Left, capacity, PortValueMode.None, execution: true);
-        public NodeBuilder<TNode> ExecutionOutput(string id, Capacity capacity = Capacity.Multi, bool vertical = false)
-            => Port(id, id, typeof(ExecutionSignal), vertical ? Direction.Bottom : Direction.Right, capacity, PortValueMode.None, execution: true);
+        public NodeBuilder<TNode> RequiredInput<T>(string id, Capacity capacity = Capacity.Single, bool vertical = false, string label = null, bool hideLabel = false)
+            => Port(id, label, typeof(T), InputSide(vertical), capacity, PortValueMode.None, hideLabel: hideLabel);
+
+        public NodeBuilder<TNode> ExecutionInput(string id, Capacity capacity = Capacity.Single, bool vertical = false, string label = null, bool? hideLabel = null)
+            => Port(id, label, typeof(ExecutionSignal), InputSide(vertical), capacity, PortValueMode.None, execution: true,
+                hideLabel: hideLabel ?? (vertical && label == null));
+
+        public NodeBuilder<TNode> ExecutionOutput(string id, Capacity capacity = Capacity.Multi, bool vertical = false, string label = null, bool hideLabel = false)
+            => Port(id, label, typeof(ExecutionSignal), OutputSide(vertical), capacity, PortValueMode.None, execution: true, hideLabel: hideLabel);
+
+        private static Direction InputSide(bool vertical) => vertical ? Direction.Top : Direction.Left;
+        private static Direction OutputSide(bool vertical) => vertical ? Direction.Bottom : Direction.Right;
 
         private NodeBuilder<TNode> Port(string id, string label, Type type, Direction direction, Capacity capacity,
-            PortValueMode mode, Parameter binding = null, bool execution = false, bool cache = false)
+            PortValueMode mode, Parameter binding = null, bool execution = false, EvaluationPolicy policy = EvaluationPolicy.Auto, bool hideLabel = false)
         {
             if (string.IsNullOrWhiteSpace(id) || ports.Any(p => p.Id == id))
                 throw new ArgumentException($"{typeof(TNode).Name} 端口名为空或重复，端口 {id}。");
-            ports.Add(new NodePortDefinition(id, label ?? binding?.Label, type, direction, capacity, mode, binding, execution, cache));
+            ports.Add(new NodePortDefinition(id, label ?? binding?.Label, type, direction, capacity, mode, binding, execution, policy, hideLabel));
             return this;
         }
 
         private Parameter Bind<T>(Expression<Func<TNode, T>> select, string id, string label, Action<PropertyBuilder<TNode, T>> configure)
         {
             if (!(select?.Body is MemberExpression member) || member.Expression != select.Parameters[0] ||
-                member.Member.DeclaringType == typeof(BaseNode) || member.Member is FieldInfo field && field.IsInitOnly ||
+                member.Member is FieldInfo field && field.IsInitOnly ||
                 member.Member is PropertyInfo property && (property.SetMethod == null || !property.SetMethod.IsPublic))
                 throw new ArgumentException("请选择模型上可写的直接业务字段或属性。");
             string name = member.Member.Name;
@@ -172,6 +187,14 @@ namespace Atom.GraphProcessor
             return binding;
         }
 
+        private int version = 1;
+        public NodeBuilder<TNode> Version(int value)
+        {
+            if (value < 1) throw new ArgumentOutOfRangeException(nameof(value));
+            version = value;
+            return this;
+        }
+
         internal GraphNodeRegistry.Definition Build()
         {
             var menu = path ?? title ?? key;
@@ -179,8 +202,15 @@ namespace Atom.GraphProcessor
                 throw new ArgumentException("节点菜单路径无效。");
             var entry = GraphNodeRegistry.Build<TNode>(key, parameters, new NodePresentation(menu, title, category, icon, tooltip,
                 color, keywords, hidden), Array.AsReadOnly(ports.ToArray()));
-            schema.Install(entry);
-            entry.Conditional = ports.Any(p => p.Condition != null);
+            entry.Version = version;
+            foreach (var port in ports) port.InputCondition?.Validate(ports, port.Id);
+            foreach (var parameter in parameters)
+            {
+                parameter.Editor.VisibleInput?.Validate(ports, null);
+                parameter.Editor.EnabledInput?.Validate(ports, null);
+            }
+            entry.HasInputConditions = ports.Any(p => p.InputCondition != null) || parameters.Any(p => p.Editor.HasInputConditions);
+            entry.Conditional = ports.Any(p => p.Condition != null || p.InputCondition != null);
             return entry;
         }
     }

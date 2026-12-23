@@ -22,7 +22,9 @@ namespace Atom.GraphProcessor.Editors
             var options = parameter.Editor;
             var choices = (port as BlueprintPort)?.Choices ?? (context.Session.Graph as IBlueprintDocument)?.Options(parameter.Name);
             bool Connected() => port?.ValueMode == PortValueMode.InputDefault && port.Connections.Count > 0;
-            bool Editable() => !preview && !Connected() && options.IsEnabled(node.Model) && options.IsVisible(node.Model);
+            bool Editable() => !preview && !Connected() && port?.IsActive != false &&
+                (options.Availability(node) is ConditionState.Active or ConditionState.Runtime) &&
+                (options.Visibility(node) is ConditionState.Active or ConditionState.Runtime);
             var binding = new PropertyEditorRegistry.Binding
             {
                 CreateDraft = () =>
@@ -77,8 +79,14 @@ namespace Atom.GraphProcessor.Editors
                 binding, Editable, message => context.graphWindow?.ShowNotification(new GUIContent(message)));
             refresh = () =>
             {
-                result.style.display = !Connected() && options.IsVisible(node.Model) ? DisplayStyle.Flex : DisplayStyle.None;
-                result.SetEnabled(options.IsEnabled(node.Model));
+                var visible = options.Visibility(node, out var visibilityError);
+                var enabled = options.Availability(node, out var availabilityError);
+                var error = visibilityError ?? availabilityError;
+                result.style.display = !Connected() && port?.IsActive != false && visible != ConditionState.Inactive ? DisplayStyle.Flex : DisplayStyle.None;
+                result.SetEnabled(error == null && enabled != ConditionState.Inactive);
+                result.EnableInClassList("gp-error", error != null);
+                result.tooltip = (options.Tooltip ?? parameter.Label) + (error != null ? "\n" + error :
+                    visible == ConditionState.Runtime || enabled == ConditionState.Runtime ? "\n条件由运行时输入决定，当前保留配置。" : "");
                 binding.Refresh();
             };
             refresh();

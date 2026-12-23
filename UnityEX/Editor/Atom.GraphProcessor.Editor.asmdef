@@ -1,0 +1,14 @@
+{
+    "name": "Atom.GraphProcessor.Editor",
+    "references": [
+        "Atom.Lib",
+        "Atom.GraphProcessor",
+        "Atom.GraphProcessor.Unity",
+        "UnityEditor.UI",
+        "UnityEngine.UI"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "autoReferenced": true
+}

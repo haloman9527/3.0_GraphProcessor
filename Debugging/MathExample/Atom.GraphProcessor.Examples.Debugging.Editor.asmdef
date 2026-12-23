@@ -1,0 +1,16 @@
+{
+    "name": "Atom.GraphProcessor.Examples.Debugging.Editor",
+    "references": [
+        "Atom.Lib",
+        "Atom.GraphProcessor",
+        "Atom.GraphProcessor.Editor",
+        "Atom.GraphProcessor.Debugging",
+        "Atom.GraphProcessor.Debugging.Editor",
+        "Atom.GraphProcessor.Dataflow",
+        "Atom.GraphProcessor.Examples"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "autoReferenced": true
+}

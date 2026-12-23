@@ -9,12 +9,12 @@ namespace Atom.GraphProcessor
         private readonly Dictionary<string, GraphVariable> bindings = new Dictionary<string, GraphVariable>();
         private readonly List<GraphVariable> imports = new List<GraphVariable>();
         public IReadOnlyList<GraphVariable> Imports => imports;
-        public void Remap(BaseNode copy)
+        public void Remap(GraphNodeData copy)
         {
             if (copy is GraphVariableNode link) link.variableId = bindings[link.variableId].id;
         }
 
-        public static GraphPastePlan Prepare(BaseGraphProcessor target, IEnumerable<BaseNode> nodes,
+        public static GraphPastePlan Prepare(BaseGraphProcessor target, IEnumerable<GraphNodeData> nodes,
             IReadOnlyDictionary<string, GraphVariable> definitions)
         {
             var plan = new GraphPastePlan();

@@ -16,12 +16,14 @@ namespace Atom.GraphProcessor
     public abstract class GraphCommand : IGraphCommand
     {
         internal GraphCommand() { }
+        // 扩展命令仅在所有写入都能被变更集捕获时覆盖此属性。
+        internal virtual bool RecordsChanges => false;
         public abstract BaseGraphProcessor Target { get; }
         public abstract string Description { get; }
         internal abstract CommandResult ExecuteCore();
         internal abstract CommandResult UndoCore();
 
-        private bool Standalone => Target != null && GraphEditSession.Find(Target.Model) == null;
+        private bool Standalone => Target != null && !Target.InLifecycle && GraphEditSession.Find(Target.Model) == null;
         public CommandResult Execute() => Standalone ? ExecuteCore() : GraphEditSession.Fail("活动图请通过编辑会话执行命令。");
         public CommandResult Undo() => Standalone ? UndoCore() : GraphEditSession.Fail("活动图请通过编辑会话撤销。");
 
@@ -48,7 +50,7 @@ namespace Atom.GraphProcessor
     }
 
     // 每个工作模型独占一个会话，由宿主在文档所属线程串行调用。
-    public sealed partial class GraphEditSession : ICommandService
+    public sealed partial class GraphEditSession : IDisposable
     {
         private readonly CommandService history;
         private readonly bool recordHistory;
@@ -78,11 +80,19 @@ namespace Atom.GraphProcessor
         public GraphEditSession(BaseGraphProcessor graph, int historyLimit = 100, bool recordHistory = true)
         {
             Graph = graph ?? throw new ArgumentNullException(nameof(graph));
+            if (graph.InLifecycle) throw new InvalidOperationException("生命周期回调中禁止创建编辑会话。");
             if (historyLimit < 0) throw new ArgumentOutOfRangeException(nameof(historyLimit));
             history = new CommandService(historyLimit);
             this.recordHistory = recordHistory;
             if (Find(graph.Model) != null) throw new InvalidOperationException("工作图已有可写会话，请先关闭原会话。");
+            foreach (var node in graph.Nodes.Values) RequireRecordAvailable(node.Record);
+            var elements = graph.Connections.Concat(graph.QuarantinedConnections).Select(x => (object)x.Model)
+                .Concat(graph.Groups.GroupMap.Values.Select(x => (object)x.Model))
+                .Concat(graph.Notes.Values.Select(x => (object)x.Model)).ToArray();
+            foreach (var model in elements) RequireAvailable(model);
             Writers.Add(graph.Model, this);
+            foreach (var model in elements) TrackElement(model, true);
+            foreach (var node in graph.Nodes.Values) TrackRecord(node.Record, true);
         }
 
         private void RequireIdle()
@@ -122,7 +132,12 @@ namespace Atom.GraphProcessor
             var pending = buffer ?? changes ?? new ChangeBuffer();
             changes = null;
             Revision++;
-            NotifyHistory(Changed == null ? (GraphChangeSet?)null : new GraphChangeSet(action, description, CurrentStateId, Graph, pending));
+            if (notifications != null)
+            {
+                foreach (var notification in notifications) Deliver(notification);
+                notifications.Clear();
+            }
+            NotifyHistory(Changed == null && !Graph.HasInputConditions ? (GraphChangeSet?)null : new GraphChangeSet(action, description, CurrentStateId, Graph, pending));
         }
 
         // 不透明的宿主命令可能直接改模型。组合内只要有一个未知操作就保守刷新。
@@ -130,9 +145,7 @@ namespace Atom.GraphProcessor
         {
             if (command is GraphCommand.BoundCommand bound) command = bound.Source;
             if (command is Batch batch) return batch.Items.Any(NeedsFullRefresh);
-#if UNITY_5_3_OR_NEWER
-            if (command is MoveElementsCommand) return false;
-#endif
+            if (command is GraphCommand tracked && tracked.RecordsChanges) return false;
             return !(command is GraphVariables.VariableCommand || command is GraphEditCommand || command is IValueChange || command is AddNodeCommand ||
                      command is RemoveElementsCommand || command is ConnectCommand || command is ReconnectCommand ||
                      command is ChangeGroupCommand || command is AddGroupCommand || command is RenameGroupCommand || command is ChangeGroupColorCommand);
@@ -152,6 +165,7 @@ namespace Atom.GraphProcessor
             return command switch
             {
                 GraphEditCommand edit => edit.HasChanges,
+                RemoveElementsCommand deletion => deletion.HasChanges,
                 ChangeGroupCommand membership => membership.HasChanges,
                 Batch batch => batch.Items.Count != 0,
                 _ => true
@@ -203,16 +217,23 @@ namespace Atom.GraphProcessor
         private static string DescribeFailure(CommandResult result) => result.Issues?.Count > 0
             ? string.Join("，", result.Issues.Select(issue => issue.Message)) : "命令执行失败。";
 
-        private CommandResult Run(Func<CommandResult> operation)
+        private CommandResult Run(Func<CommandResult> operation, Reservation objects = null)
         {
             if (Blocked) return Fail("会话已关闭或正在处理编辑和通知。");
-            if (Graph.ActiveChanges != null) return Fail("图正在被其他会话编辑。");
+            if (Graph.InLifecycle || Graph.ActiveChanges != null) return Fail("图正在被其他会话编辑。");
             Graph.ActiveChanges = changes = new ChangeBuffer();
             IsApplying = true;
-            try { return operation(); }
-            catch (Exception ex) { return Fail(ex.GetBaseException().Message); }
+            editing = objects;
+            try
+            {
+                var result = operation();
+                if (result.IsFailure) notifications?.Clear();
+                return result;
+            }
+            catch (Exception ex) { notifications?.Clear(); return Fail(ex.GetBaseException().Message); }
             finally
             {
+                editing = null;
                 Graph.ActiveChanges = null;
                 IsApplying = false;
                 if (IsFaulted) Notify(GraphEditAction.Cancel, FaultReason, new ChangeBuffer { Full = true });
@@ -220,16 +241,19 @@ namespace Atom.GraphProcessor
         }
 
         // 原命令已执行成功，只在第一次入栈时跳过执行。重做必须再次执行原命令。
-        private sealed class Entry : ICommand
+        private sealed class Entry : CommandService.IHistoryEntry
         {
             private readonly GraphEditSession session;
             private readonly ICommand command;
             private readonly long before, after;
             private bool registered;
             public string Description { get; }
-            public Entry(GraphEditSession session, ICommand command, string name)
+            private readonly Reservation objects;
+            public void OnDiscarded() { if (objects != null) objects.Released = true; }
+            public Entry(GraphEditSession session, ICommand command, string name, Reservation objects)
             {
                 this.session = session;
+                this.objects = objects;
                 this.command = command;
                 Description = name;
                 before = session.CurrentStateId;
@@ -237,6 +261,7 @@ namespace Atom.GraphProcessor
             }
             public CommandResult Execute()
             {
+                if (registered) session.editing = objects;
                 if (registered) session.changes.Full |= NeedsFullRefresh(command);
                 var result = registered ? command.Execute() : CommandResult.Success();
                 registered = true;
@@ -245,6 +270,7 @@ namespace Atom.GraphProcessor
             }
             public CommandResult Undo()
             {
+                session.editing = objects;
                 session.changes.Full |= NeedsFullRefresh(command);
                 var result = command.Undo();
                 if (result.IsSuccess) session.CurrentStateId = before;
@@ -252,10 +278,11 @@ namespace Atom.GraphProcessor
             }
         }
 
-        private CommandResult Register(ICommand command, string description)
+        private CommandResult Register(ICommand command, string description, Reservation objects = null)
         {
-            var entry = new Entry(this, command, description ?? command.GetType().Name);
+            var entry = new Entry(this, command, description ?? command.GetType().Name, objects);
             var result = recordHistory ? history.Execute(entry) : entry.Execute();
+            if (!recordHistory || result.IsFailure) entry.OnDiscarded();
             if (result.IsSuccess) Notify(GraphEditAction.Execute, entry.Description);
             return result;
         }
@@ -281,13 +308,15 @@ namespace Atom.GraphProcessor
             if (command == null) throw new ArgumentNullException(nameof(command));
             if (IsFaulted) return Fail(FaultReason);
             if (Blocked || gesture != null) return Fail("请先结束当前编辑。");
+            var objects = group?.Objects ?? new Reservation();
             ICommand prepared = null;
             var result = Run(() =>
             {
                 prepared = Prepare(command);
                 changes.Full |= NeedsFullRefresh(prepared);
                 return prepared.Execute();
-            });
+            }, objects);
+            if (group == null && (result.IsFailure || !HasEffect(prepared))) objects.Released = true;
             if (result.IsFailure)
             {
                 if (IsFaulted) return Fail(FaultReason);
@@ -298,8 +327,8 @@ namespace Atom.GraphProcessor
                 }
                 return result;
             }
-            if (!HasEffect(prepared)) return result;
-            if (group == null) return Register(prepared, command.Description);
+            if (!HasEffect(prepared)) { notifications?.Clear(); return result; }
+            if (group == null) return Register(prepared, command.Description, objects);
             group.Commands.Items.Add(prepared);
             group.Changes.Merge(changes);
             Notify(GraphEditAction.Preview, group.Name);
@@ -350,7 +379,7 @@ namespace Atom.GraphProcessor
                 throw new ArgumentException("预览不能引用活动处理器。");
             var translated = GraphTransaction.Translate(copy, edits, out var failure);
             if (failure != null) return failure;
-            var command = new GraphEditCommand(copy, translated, (copy as IGraphProfile)?.Registry, validate, false);
+            var command = new GraphEditCommand(copy, translated, validate, false);
             command.Execute();
             if (command.Result.Graph != null) command.Result.Diff = GraphDiff.Between(before, GraphWorkflow.Inspect(copy));
             return command.Result;
@@ -383,6 +412,7 @@ namespace Atom.GraphProcessor
 
         private sealed class Group : IGraphEditScope
         {
+            internal readonly Reservation Objects = new Reservation();
             internal readonly Batch Commands;
             internal readonly string Name;
             internal readonly ChangeBuffer Changes = new ChangeBuffer();
@@ -395,8 +425,9 @@ namespace Atom.GraphProcessor
                 if (Commands.Items.Count > 0)
                 {
                     owner.changes = Changes;
-                    return owner.Register(Commands, Name);
+                    return owner.Register(Commands, Name, Objects);
                 }
+                Objects.Released = true;
                 owner.NotifyHistory();
                 return CommandResult.Success();
             }
@@ -407,8 +438,9 @@ namespace Atom.GraphProcessor
                 {
                     var rollback = Commands.Undo();
                     return rollback.IsSuccess ? rollback : owner.Fault(DescribeFailure(rollback));
-                });
+                }, Objects);
                 if (owner.IsFaulted) return result;
+                Objects.Released = true;
                 owner.changes.Full |= Changes.Full || result.IsFailure;
                 if (result.IsSuccess) owner.group = null;
                 owner.Notify(GraphEditAction.Cancel, Name);
@@ -420,13 +452,5 @@ namespace Atom.GraphProcessor
             }
         }
 
-        bool ICommandService.CanUndo() => CanUndo;
-        bool ICommandService.CanRedo() => CanRedo;
-        void ICommandService.BeginGroup() => BeginGroup("组合编辑");
-        void ICommandService.EndGroup() => (group ?? throw new InvalidOperationException("没有编辑分组。")).Commit();
-        void ICommandService.Clear() => ClearHistory();
-        IEnumerable<string> ICommandService.GetUndoDescriptions() => history.GetUndoDescriptions();
-        IEnumerable<string> ICommandService.GetRedoDescriptions() => history.GetRedoDescriptions();
-        CommandResult ICommandService.Execute(Action execute, Action undo, string description) => Execute(new CommandService.ActionCommand(execute, undo, description));
     }
 }

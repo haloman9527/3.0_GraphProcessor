@@ -15,14 +15,34 @@ namespace Atom.GraphProcessor
         public double? Step { get; internal set; }
         public int? Precision { get; internal set; }
         public bool Multiline { get; internal set; }
-        internal Func<BaseNode, bool> Visible, Enabled;
+        internal Func<GraphNodeData, bool> Visible, Enabled;
+        internal InputCondition VisibleInput, EnabledInput;
+        public bool HasInputConditions => VisibleInput != null || EnabledInput != null;
+        public ConditionState Visibility(BaseNodeProcessor node) => Visibility(node, out _);
+        public ConditionState Availability(BaseNodeProcessor node) => Availability(node, out _);
+        public ConditionState Visibility(BaseNodeProcessor node, out string error) => Check(node, Visible, VisibleInput, out error);
+        public ConditionState Availability(BaseNodeProcessor node, out string error) => Check(node, Enabled, EnabledInput, out error);
+        private static ConditionState Check(BaseNodeProcessor node, Func<GraphNodeData, bool> local, InputCondition input, out string error)
+        {
+            error = null;
+            try
+            {
+                if (local?.Invoke(node.Model) == false) return ConditionState.Inactive;
+                return input == null ? ConditionState.Active : input.Preview(node, out error);
+            }
+            catch (Exception ex)
+            {
+                error = "属性条件求值失败，" + ex.GetBaseException().Message;
+                return ConditionState.Error;
+            }
+        }
         internal Action<object> Validate;
         internal PropertyDescriptor() { }
-        public bool IsVisible(BaseNode model) => Visible?.Invoke(model) ?? true;
-        public bool IsEnabled(BaseNode model) => Enabled?.Invoke(model) ?? true;
+        public bool IsVisible(GraphNodeData model) => Visible?.Invoke(model) ?? true;
+        public bool IsEnabled(GraphNodeData model) => Enabled?.Invoke(model) ?? true;
     }
 
-    public sealed class PropertyBuilder<TNode, T> where TNode : BaseNode
+    public sealed class PropertyBuilder<TNode, T> where TNode : GraphNodeData
     {
         private readonly PropertyDescriptor options = new PropertyDescriptor();
         private Action<object> checks;
@@ -42,6 +62,18 @@ namespace Atom.GraphProcessor
         {
             if (condition == null) throw new ArgumentNullException(nameof(condition));
             options.Enabled = n => condition((TNode)n);
+            return this;
+        }
+        public PropertyBuilder<TNode, T> VisibleWhenInput<TInput>(string input, Func<TInput, bool> condition)
+        {
+            if (options.VisibleInput != null) throw new ArgumentException("已声明属性显示条件。");
+            options.VisibleInput = InputCondition.Create(input, condition);
+            return this;
+        }
+        public PropertyBuilder<TNode, T> EnabledWhenInput<TInput>(string input, Func<TInput, bool> condition)
+        {
+            if (options.EnabledInput != null) throw new ArgumentException("已声明属性启用条件。");
+            options.EnabledInput = InputCondition.Create(input, condition);
             return this;
         }
         public PropertyBuilder<TNode, T> Multiline()
@@ -91,7 +123,8 @@ namespace Atom.GraphProcessor
             if (hasMin && hasMax && comparer.Compare(lower, upper) > 0) throw new ArgumentException($"{label} 的最小值超过最大值。");
             var result = new PropertyDescriptor { Group = options.Group, Order = options.Order, Tooltip = options.Tooltip,
                 Minimum = options.Minimum, Maximum = options.Maximum, Step = options.Step, Precision = options.Precision,
-                Multiline = options.Multiline, Visible = options.Visible, Enabled = options.Enabled };
+                Multiline = options.Multiline, Visible = options.Visible, Enabled = options.Enabled,
+                VisibleInput = options.VisibleInput, EnabledInput = options.EnabledInput };
             if (hasMin) result.Validate += v => { if (comparer.Compare((T)v, lower) < 0) throw new ArgumentException($"{label} 不能小于 {lower}。"); };
             if (hasMax) result.Validate += v => { if (comparer.Compare((T)v, upper) > 0) throw new ArgumentException($"{label} 不能大于 {upper}。"); };
             result.Validate += checks;

@@ -108,6 +108,8 @@ namespace Atom.GraphProcessor
             return Array.Empty<BaseNodeProcessor>();
         }
         public int VariableReferenceCount(string id) => id != null && variableUsers.TryGetValue(id, out var set) ? set.Count : 0;
+        internal bool TracksVariable(BaseNodeProcessor node, string id) => !string.IsNullOrEmpty(id) &&
+            variableUsers.TryGetValue(id, out var users) && users.Contains(node);
         internal void TrackVariable(BaseNodeProcessor node, bool add)
         {
             if (!(node.Model is GraphVariableNode reference) || string.IsNullOrEmpty(reference.variableId)) return;
@@ -126,10 +128,15 @@ namespace Atom.GraphProcessor
             if (string.IsNullOrEmpty(id)) return -1;
             var list = Model.variables;
             if (variableSlots.TryGetValue(id, out int index) && index < list.Count && list[index]?.id == id) return index;
-            index = list.FindIndex(v => v?.id == id);
-            if (index >= 0) variableSlots[id] = index;
-            else variableSlots.Remove(id);
-            return index;
+            // 只有索引缺失或过期时扫描，命中路径不创建捕获 id 的闭包。
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (list[i]?.id != id) continue;
+                variableSlots[id] = i;
+                return i;
+            }
+            variableSlots.Remove(id);
+            return -1;
         }
         internal void IndexVariables()
         {

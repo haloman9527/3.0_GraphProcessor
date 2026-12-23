@@ -265,11 +265,9 @@ namespace Atom.GraphProcessor.Editors
             }
             if (node == null) return;
             var icon = (Image)row[0];
-            BlueprintArt.Icon(icon, node.Icon, 15, "#9bcaff");
-            var display = (window.GraphProcessor as IGraphProfile)?.Registry.Find(node.Type)?.Presentation;
-            var info = GraphProcessorUtil.GetNodeStaticInfo(node.Type);
-            if (display != null && display.Color.a > 0) icon.tintColor = display.Color.ToColor();
-            else if (info != null && info.CustomTitleColor.Active) icon.tintColor = info.CustomTitleColor.Value.ToColor();
+
+            var display = window.GraphProcessor.NodeDefinitions?.Find(node.Type)?.Presentation;
+            BlueprintArt.Icon(icon, node.Icon, 15, display != null && display.Color.a > 0 ? display.Color.ToColor() : BlueprintArt.ColorOf("#9bcaff"));
             bool saved = starred.Contains(node.Id);
             star.text = saved ? "★" : "☆";
             star.tooltip = saved ? "取消收藏" : "收藏";
@@ -311,7 +309,7 @@ namespace Atom.GraphProcessor.Editors
             {
                 if (pane.Source == null) rows.Add(new LibraryItem { Caption = n.Title, Descriptor = n, Depth = depth });
                 else foreach (var port in n.CompatiblePorts(pane.Source)) rows.Add(new LibraryItem {
-                    Caption = n.Title + "    ·    " + (port.DisplayName ?? port.Name) + "  (" + NodeDescriptor.PortLabel(port) + ")",
+                    Caption = n.Title + "    ·    " + (port.DisplayName ?? port.Name) + "  (" + NodeDescriptor.PortLabel(port, window.GraphProcessor) + ")",
                     Descriptor = n, Target = port });
             }
             bool Section(string key, string title, int count, int depth)
@@ -395,7 +393,7 @@ namespace Atom.GraphProcessor.Editors
             {
                 bool write = pane.Source.Direction.IsOutput();
                 var model = new GraphVariableNode { variableId = variable.id, kind = variable.kind, write = write };
-                sample = (BaseNodeProcessor)ViewModelFactory.ProduceViewModel(model);
+                sample = window.GraphProcessor.CreateProcessor(window.GraphProcessor.CreateRecord(GraphProcessorUtil.GenerateId(), model));
                 sample.Title = (write ? "Set " : "Get ") + variable.name;
                 heading = item.Caption;
                 description = $"{GraphVariableController.ScopeLabel(variable.scope)}    ·    默认值 {variable.Value}" +
@@ -409,7 +407,7 @@ namespace Atom.GraphProcessor.Editors
                 description = string.IsNullOrWhiteSpace(node.Tooltip) ? sample?.Tooltip : node.Tooltip;
                 if (string.IsNullOrWhiteSpace(description))
                     description = node.Ports.Count == 0 ? "暂无描述" : string.Join("    ", node.Ports.Select(p =>
-                        (p.Direction.IsInput() ? "输入 " : "输出 ") + (p.DisplayName ?? p.Name) + " · " + NodeDescriptor.PortLabel(p)));
+                        (p.Direction.IsInput() ? "输入 " : "输出 ") + (p.DisplayName ?? p.Name) + " · " + NodeDescriptor.PortLabel(p, window.GraphProcessor)));
             }
             head.Add(new Label(heading) { name = "LibraryPreviewTitle", enableRichText = false });
             head.Add(new Label(description) { name = "LibraryPreviewDescription", enableRichText = false });

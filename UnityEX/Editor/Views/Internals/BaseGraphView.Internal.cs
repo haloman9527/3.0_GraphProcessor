@@ -21,7 +21,6 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.ComponentModel;
-using Atom.GraphProcessor.UnityEX.Editor;
 using UnityEditor.Experimental.GraphView;
 using UnityEngine;
 using UnityEngine.UIElements;
@@ -34,10 +33,7 @@ namespace Atom.GraphProcessor.Editors
 
         private BaseGraphProcessor viewModel;
         private GraphViewContext context;
-        private const float MiniMapWidth = 208;
-        private const float MiniMapHeight = 140;
-        private const float MiniMapInset = 10;
-        private MiniMap miniMap;
+        private readonly GraphMiniMapController miniMap;
 
         #endregion
 
@@ -57,31 +53,7 @@ namespace Atom.GraphProcessor.Editors
 
         public Dictionary<BaseConnectionProcessor, BaseConnectionView> ConnectionViews { get; } = new Dictionary<BaseConnectionProcessor, BaseConnectionView>();
 
-        public bool MiniMapActive
-        {
-            get => miniMap != null;
-            set
-            {
-                if (value == false && miniMap != null)
-                {
-                    Remove(miniMap);
-                    miniMap = null;
-                }
-
-                if (value == true && miniMap == null)
-                {
-                    miniMap = new MiniMap()
-                    {
-                        // Unity 重绘时会按这两个上限重新设置外框，必须与停靠尺寸一致。
-                        maxWidth = MiniMapWidth,
-                        maxHeight = MiniMapHeight,
-                        anchored = true,
-                    };
-                    Add(miniMap);
-                    PositionMiniMap();
-                }
-            }
-        }
+        public bool MiniMapActive { get => miniMap.Active; set => miniMap.Active = value; }
 
         #region 不建议使用自带复制粘贴功能，建议自己实现
 
@@ -116,10 +88,8 @@ namespace Atom.GraphProcessor.Editors
             this.RegisterCallback<MouseMoveEvent>(OnMouseMoveRealtimeSnap);
             this.RegisterCallback<MouseUpEvent>(OnMouseUpRealtimeSnap);
             this.RegisterCallback<MouseCaptureOutEvent>(OnMouseCaptureOutRealtimeSnap);
-            this.RegisterCallback<GeometryChangedEvent>(evt =>
-            {
-                if (evt.oldRect.size != evt.newRect.size) PositionMiniMap();
-            });
+            miniMap = new GraphMiniMapController(this);
+            layoutController = new GraphSelectionLayoutController(this);
             // 键盘事件不提供可靠的鼠标坐标，记录面板坐标以免重复应用画布缩放和平移。
             RegisterCallback<PointerMoveEvent>(evt => menuPointer = evt.position, TrickleDown.TrickleDown);
             RegisterCallback<PointerDownEvent>(evt => menuPointer = evt.position, TrickleDown.TrickleDown);
@@ -129,18 +99,6 @@ namespace Atom.GraphProcessor.Editors
             this.RegisterCallback<ClickEvent>(OnCanvasClick);
         }
 
-        private void PositionMiniMap()
-        {
-            if (miniMap == null || !miniMap.anchored || !(layout.width > 0 && layout.height > 0))
-                return;
-
-            bool visible = layout.width >= 390 && layout.height >= 300;
-            miniMap.style.display = visible ? DisplayStyle.Flex : DisplayStyle.None;
-            if (!visible) return;
-
-            miniMap.SetPosition(new Rect(layout.width - MiniMapWidth - MiniMapInset,
-                layout.height - MiniMapHeight - MiniMapInset, MiniMapWidth, MiniMapHeight));
-        }
 
         private void OnCanvasClick(ClickEvent evt)
         {
@@ -168,24 +126,11 @@ namespace Atom.GraphProcessor.Editors
             }
         }
 
-        private InternalVector2Int SnapPosition(InternalVector2Int position)
-        {
-            if (!GraphProcessorEditorSettings.GridSnapActive.Value)
-                return position;
-
-            var snap = GraphProcessorEditorSettings.GridSnapSize.Value;
-            if (snap <= 1)
-                return position;
-
-            var x = Mathf.RoundToInt(position.x / (float)snap) * snap;
-            var y = Mathf.RoundToInt(position.y / (float)snap) * snap;
-            return new InternalVector2Int(x, y);
-        }
 
         private Rect SnapRectPosition(Rect rect)
         {
             var pos = rect.position.ToInternalVector2Int();
-            var snapped = SnapPosition(pos);
+            var snapped = GraphSelectionLayoutController.SnapPosition(pos);
             if (snapped == pos)
                 return rect;
 
@@ -251,8 +196,17 @@ namespace Atom.GraphProcessor.Editors
             {
                 UpdateInspector();
 
-                viewTransform.position = ViewModel.Pan.ToVector2();
-                viewTransform.scale = new Vector3(ViewModel.Zoom, ViewModel.Zoom, 1);
+                var pan = ViewModel.Pan.ToVector2();
+                float zoom = ViewModel.Zoom;
+                var key = ViewportKey();
+                if (key != null)
+                {
+                    var saved = UnityEditor.SessionState.GetVector3(key, new Vector3(pan.x, pan.y, zoom));
+                    pan = new Vector2(saved.x, saved.y);
+                    zoom = saved.z;
+                }
+                viewTransform.position = pan;
+                viewTransform.scale = new Vector3(zoom, zoom, 1);
 
                 nodeCreationRequest = NodeCreationRequest;
                 graphViewChanged = OnGraphViewChangedCallback;
@@ -329,8 +283,7 @@ namespace Atom.GraphProcessor.Editors
             for (int index = 0; index < ViewModel.Model.nodes.Count; index++)
             {
                 var node = ViewModel.Model.nodes[index];
-                if (node == null) continue;
-                var nodeProcessor = ViewModel.Nodes[node.id];
+                if (node == null || !ViewModel.Nodes.TryGetValue(node.id, out var nodeProcessor) || nodeProcessor.Index != index) continue;
                 AddNodeView(nodeProcessor);
                 if (index > 0 && index % 10 == 0)
                     yield return null;
@@ -340,6 +293,8 @@ namespace Atom.GraphProcessor.Editors
         /// <summary> 连接节点 </summary>
         private IEnumerator GenerateConnectionViews()
         {
+            foreach (var edge in ViewModel.QuarantinedConnections)
+                ConnectView(NodeViews[edge.FromNodeID], NodeViews[edge.ToNodeID], edge);
             for (var index = 0; index < ViewModel.Connections.Count; index++)
             {
                 var connection = ViewModel.Connections[index];
@@ -369,13 +324,11 @@ namespace Atom.GraphProcessor.Editors
 
         private IEnumerator GenerateNoteViews()
         {
-            for (int index = 0; index < ViewModel.Model.notes.Count; index++)
+            int index = 0;
+            foreach (var noteProcessor in ViewModel.Notes.Values)
             {
-                var note = ViewModel.Model.notes[index];
-                if (note == null) continue;
-                var noteProcessor = ViewModel.Notes[note.id];
-                if (noteProcessor == null) continue;
                 AddNoteView(noteProcessor);
+                index++;
                 if (index > 0 && index % 10 == 0)
                     yield return null;
             }
@@ -437,15 +390,26 @@ namespace Atom.GraphProcessor.Editors
 
         public BaseConnectionView ConnectView(BaseNodeView from, BaseNodeView to, BaseConnectionProcessor connection)
         {
-            var connectionView = NewConnectionView(connection);
+            var connectionView = connection.IsQuarantined ? new BaseConnectionView() : NewConnectionView(connection);
             connectionView.layer = 3;
             connectionView.SetUp(connection, this);
-            connectionView.Init();
+            if (connection.IsQuarantined)
+            {
+                connectionView.AddToClassList("gp-quarantined");
+                connectionView.capabilities = 0;
+                connectionView.pickingMode = PickingMode.Ignore;
+                connectionView.edgeControl.pickingMode = PickingMode.Ignore;
+                connectionView.tooltip = "端口缺失或类型不匹配，请右键端口修复";
+            }
+            else connectionView.Init();
             connectionView.userData = connection;
             connectionView.output = from.PortViews[connection.FromPortName];
             connectionView.input = to.PortViews[connection.ToPortName];
-            from.PortViews[connection.FromPortName].Connect(connectionView);
-            to.PortViews[connection.ToPortName].Connect(connectionView);
+            if (!connection.IsQuarantined)
+            {
+                from.PortViews[connection.FromPortName].Connect(connectionView);
+                to.PortViews[connection.ToPortName].Connect(connectionView);
+            }
             AddElement(connectionView);
             ConnectionViews[connection] = connectionView;
             return connectionView;
@@ -455,16 +419,16 @@ namespace Atom.GraphProcessor.Editors
         {
             BasePortView inputPortView = connectionView.input as BasePortView;
             BaseNodeView inputNodeView = inputPortView.node as BaseNodeView;
-            inputPortView.Disconnect(connectionView);
+            if (!connectionView.ViewModel.IsQuarantined) inputPortView.Disconnect(connectionView);
 
             BasePortView outputPortView = connectionView.output as BasePortView;
             BaseNodeView outputNodeView = outputPortView.node as BaseNodeView;
-            outputPortView.Disconnect(connectionView);
+            if (!connectionView.ViewModel.IsQuarantined) outputPortView.Disconnect(connectionView);
 
             inputNodeView.RefreshPorts();
             outputNodeView.RefreshPorts();
 
-            connectionView.UnInit();
+            if (!connectionView.ViewModel.IsQuarantined) connectionView.UnInit();
             RemoveElement(connectionView);
             ConnectionViews.Remove(connectionView.ViewModel);
         }
@@ -549,12 +513,12 @@ namespace Atom.GraphProcessor.Editors
             var graph = sender as BaseGraphProcessor;
             switch (e.PropertyName)
             {
-                case nameof(BaseGraph.pan):
+                case nameof(Graph.pan):
                 {
                     viewTransform.position = graph.Pan.ToVector2();
                     break;
                 }
-                case nameof(BaseGraph.zoom):
+                case nameof(Graph.zoom):
                 {
                     viewTransform.scale = new Vector3(graph.Zoom, graph.Zoom, 1);
                     break;
@@ -751,11 +715,19 @@ namespace Atom.GraphProcessor.Editors
             return changes;
         }
 
-        /// <summary> 转换发生改变时调用 </summary>
+        // 视口属于本机编辑会话，公共资产仅提供初始值。
+        private string ViewportKey()
+        {
+            var asset = Context?.graphWindow?.UnityGraphAsset;
+            if (!asset || !UnityEditor.AssetDatabase.TryGetGUIDAndLocalFileIdentifier(asset, out string guid, out long localId)) return null;
+            return "Atom.Graph.View." + guid + "." + localId;
+        }
+
         private void OnViewTransformChanged(GraphView view)
         {
-            ViewModel.Zoom = viewTransform.scale.x;
-            ViewModel.Pan = viewTransform.position.ToInternalVector3Int();
+            var key = ViewportKey();
+            var pan = viewTransform.position;
+            if (key != null) UnityEditor.SessionState.SetVector3(key, new Vector3(pan.x, pan.y, viewTransform.scale.x));
             // 视图变换后更新节点 controls 可见性（事件驱动，替代原定时轮询）
             UpdateNodeControlsVisibility();
         }

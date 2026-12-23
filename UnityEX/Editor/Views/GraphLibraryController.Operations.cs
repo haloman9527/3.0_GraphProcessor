@@ -14,7 +14,8 @@ namespace Atom.GraphProcessor.Editors
 
         private void AddOperationRows(LibraryPane pane, List<NodeDescriptor> entries)
         {
-            var registry = ((IGraphProfile)window.GraphProcessor).Registry;
+            var registry = window.GraphProcessor.NodeDefinitions;
+            if (registry == null) return;
             var edge = pane.Edge;
             foreach (var entry in entries)
             {
@@ -233,7 +234,7 @@ namespace Atom.GraphProcessor.Editors
             foreach (var pair in plan.Ports)
             {
                 var source = plan.Source.Ports[pair.Key];
-                var pin = pair.Value == null ? original.PortViews[pair.Key] : view.PortViews[pair.Value];
+                var portView = pair.Value == null ? original.PortViews[pair.Key] : view.PortViews[pair.Value];
                 bool input = source.Direction.IsInput();
                 bool lost = pair.Value == null;
                 bool pending = lost && plan.PortChoices[pair.Key].Length > 0;
@@ -243,13 +244,13 @@ namespace Atom.GraphProcessor.Editors
                     var other = input ? link.FromPort : link.ToPort;
                     if (!graph.NodeViews.TryGetValue(other.Owner.ID, out var neighbor) || !neighbor.PortViews.TryGetValue(other.Name, out var target)) continue;
                     if (graph.ConnectionViews.TryGetValue(link, out var edge)) Dim(edge);
-                    paths.Add((input ? target : pin, input ? pin : target, color, lost && !pending));
+                    paths.Add((input ? target : portView, input ? portView : target, color, lost && !pending));
                 }
             }
             overlay.generateVisualContent += ctx =>
             {
                 var pen = ctx.painter2D;
-                Vector2 Center(BasePortView pin) => pin.Connector.ChangeCoordinatesTo(overlay, pin.Connector.contentRect.center);
+                Vector2 Center(BasePortView portView) => portView.Connector.ChangeCoordinatesTo(overlay, portView.Connector.contentRect.center);
                 foreach (var path in paths)
                 {
                     if (path.from.panel == null || path.to.panel == null) continue;

@@ -221,6 +221,7 @@ namespace Atom.GraphProcessor.Editors
         }
         internal void ToggleOutline(bool visible)
         {
+            if (visible) ClearExtra(outlineSide);
             outlineActive = visible;
             UpdatePanels();
             if (!visible) return;
@@ -253,12 +254,12 @@ namespace Atom.GraphProcessor.Editors
 
         private void ResetExample()
         {
-            if (!(window.GraphProcessor is IBlueprintDocument doc) || !(window.GraphProcessor is IGraphProfile profile)) return;
+            if (!(window.GraphProcessor is IBlueprintDocument doc) || window.GraphProcessor.NodeDefinitions == null) return;
             var example = doc.CreateExample();
             var edits = new List<GraphEdit>();
             foreach (var id in window.GraphProcessor.Nodes.Keys) edits.Add(new GraphEdit { op = "remove", id = GraphWorkflow.Id(id) });
             foreach (var n in example.nodes)
-                edits.Add(new GraphEdit { op = "add", type = profile.Registry.Find(n.GetType()).Key, id = GraphWorkflow.Id(n.id), x = n.position.x, y = n.position.y });
+                edits.Add(new GraphEdit { op = "add", type = window.GraphProcessor.NodeDefinitions.Find(n.data.GetType()).Key, id = GraphWorkflow.Id(n.id), x = n.position.x, y = n.position.y });
             foreach (var edge in example.connections)
                 edits.Add(new GraphEdit { op = "connect", from = GraphWorkflow.Id(edge.fromNode), to = GraphWorkflow.Id(edge.toNode), fromPort = edge.fromPort, toPort = edge.toPort });
             var result = window.Context.Apply(edits);
@@ -300,16 +301,18 @@ namespace Atom.GraphProcessor.Editors
             if (!(window.GraphProcessor is IBlueprintDocument)) { window.GraphView.FrameAll(); return; }
             var area = window.GraphView.contentRect;
             if (area.width < 20 || area.height < 120) return;
-            float left = 0, top = 25, right = 1128, bottom = 590;
+            float left = float.PositiveInfinity, top = float.PositiveInfinity;
+            float right = float.NegativeInfinity, bottom = float.NegativeInfinity;
             foreach (var view in window.GraphView.NodeViews.Values)
             {
                 var p = view.ViewModel.Position;
                 left = Mathf.Min(left, p.x - 12);
                 top = Mathf.Min(top, p.y - 10);
                 var size = GraphPreviewController.MeasureNode(view);
-                right = Mathf.Max(right, p.x + Mathf.Max(225, size.x) + 15);
+                right = Mathf.Max(right, p.x + size.x + 15);
                 bottom = Mathf.Max(bottom, p.y + size.y + 12);
             }
+            if (right <= left || bottom <= top) return;
             float z = Mathf.Clamp(Mathf.Min((area.width - 18) / (right - left), (area.height - 118) / (bottom - top)), .05f, 1.55f);
             var pos = new Vector3((area.width - (right + left) * z) / 2, (area.height - (bottom + top) * z) / 2 + 2);
             window.GraphView.UpdateViewTransform(pos, new Vector3(z, z, 1));

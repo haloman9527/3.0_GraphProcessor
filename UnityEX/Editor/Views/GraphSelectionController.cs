@@ -44,8 +44,8 @@ namespace Atom.GraphProcessor.Editors
             var row = window.CreateNodeLink(node.ID);
             row.name = (inOutline ? "Outline-" : "Related-") + node.ID;
             row.AddToClassList("bp-related");
-            var glyph = BlueprintArt.Glyph(header?.IconName ?? "graph", 16, "#83bbef");
-            if (header != null) glyph.tintColor = node.TitleColor.ToColor();
+            var glyph = BlueprintArt.Glyph(header?.IconName ?? "graph", 16, header != null ? node.TitleColor.ToColor() : BlueprintArt.ColorOf("#83bbef"));
+
             row.Add(glyph);
             row.Add(new Label(node.Title));
             row.Add(BlueprintArt.Spacer());

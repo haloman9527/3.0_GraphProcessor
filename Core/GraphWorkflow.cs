@@ -23,7 +23,7 @@ namespace Atom.GraphProcessor
         public string capacity;
         public string valueMode, parameter;
         public bool execution;
-        public bool active, wildcard, variablePin;
+        public bool active, wildcard, dynamicPort;
         public int connections;
     }
 
@@ -41,6 +41,7 @@ namespace Atom.GraphProcessor
     [Serializable]
     public sealed class GraphLinkInfo
     {
+        public string id;
         public string from;
         public string fromPort;
         public string to;
@@ -55,6 +56,10 @@ namespace Atom.GraphProcessor
         public int connectionCount;
         public int activeConnectionCount;
         public List<GraphIssue> issues = new List<GraphIssue>();
+        // 警告单独记录，不影响 IsValid 和首条错误的位置。
+        public List<GraphIssue> warnings = new List<GraphIssue>();
+        public void Warn(string code, string message, string node = null, string port = null) =>
+            warnings.Add(new GraphIssue { code = code, message = message, node = node, port = port });
         public List<GraphNodeInfo> nodes;
         public List<GraphVariable> variables;
         public List<GraphDocumentV3.Frame> groups;
@@ -68,46 +73,55 @@ namespace Atom.GraphProcessor
         }
     }
 
+    // 业务规则只在结构检查通过后运行。
+    public delegate void GraphValidator(BaseGraphProcessor graph, GraphReport report);
+
     public static class GraphWorkflow
     {
+        public static GraphReport Validate(this BaseGraphProcessor graph, bool includeTopology = false)
+        {
+            var report = Inspect(graph, includeTopology);
+            if (report.IsValid) GraphCapabilities.Get<GraphValidator>(graph)?.Invoke(graph, report);
+            return report;
+        }
+
         public static string Id(long id) => id.ToString(CultureInfo.InvariantCulture);
 
         public static GraphNodeInfo Describe(BaseNodeProcessor node)
         {
             var result = new GraphNodeInfo { id = Id(node.ID), type = node.ModelType.FullName, title = node.Title };
-            result.x = node.Model.position.x;
-            result.y = node.Model.position.y;
-            var entry = (node.Owner as IGraphProfile)?.Registry.Find(node.ModelType);
+            result.x = node.Record.position.x;
+            result.y = node.Record.position.y;
+            var entry = node.Definition ?? node.Owner?.NodeDefinitions?.Find(node.ModelType);
             if (entry != null)
             {
                 result.type = entry.Key;
                 result.parameters = new Dictionary<string,object>();
                 foreach (var p in entry.Parameters.Values) result.parameters.Add(p.Name, GraphRuntimeUtil.CloneValue(p.Read(node.Model)));
             }
-            if (node.Model is GraphVariableNode variable)
-                result.parameters = new Dictionary<string, object> { ["variableId"] = variable.variableId, ["write"] = variable.write };
+            GraphCapabilities.Rule(node.Owner, node.Model)?.Describe?.Invoke(node.Model, result);
             foreach (var port in node.Ports.Values)
             {
                 result.ports.Add(new GraphPortInfo
                 {
                     name = port.Name,
-                    type = port.PortType.FullName,
+                    type = port.IsPlaceholder ? port.TypeKey : port.PortType.FullName,
                     direction = port.Direction.IsInput() ? "input" : "output",
                     capacity = port.Capacity == BasePort.Capacity.Single ? "single" : "multi",
                     valueMode = port.ValueMode.ToString(),
                     parameter = port.ParameterName,
                     execution = port.IsExecution,
-                    active = port.IsActive, wildcard = port.IsWildcard, variablePin = port.IsVariablePin,
+                    active = port.IsActive, wildcard = port.IsWildcard, dynamicPort = port.IsDynamicPort,
                     connections = port.Connections.Count
                 });
             }
-            if (node.Model.pins?.Count > 0)
+            if (node.Record.ports?.Count > 0)
             {
                 var order = new Dictionary<string, int>();
-                foreach (var pin in node.Model.pins)
-                    if (pin != null) order[pin] = order.Count;
-                result.ports.Sort((a, b) => a.variablePin && b.variablePin && order.TryGetValue(a.name, out int x) && order.TryGetValue(b.name, out int y)
-                    ? x.CompareTo(y) : a.variablePin != b.variablePin ? a.variablePin.CompareTo(b.variablePin) : string.CompareOrdinal(a.name, b.name));
+                foreach (var port in node.Record.ports)
+                    if (port?.id != null) order[port.id] = order.Count;
+                result.ports.Sort((a, b) => a.dynamicPort && b.dynamicPort && order.TryGetValue(a.name, out int x) && order.TryGetValue(b.name, out int y)
+                    ? x.CompareTo(y) : a.dynamicPort != b.dynamicPort ? a.dynamicPort.CompareTo(b.dynamicPort) : string.CompareOrdinal(a.name, b.name));
             }
             else result.ports.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
             return result;
@@ -126,17 +140,33 @@ namespace Atom.GraphProcessor
             };
             foreach (var edge in graph.Connections) if (edge.IsActive) report.activeConnectionCount++;
             var seen = new HashSet<string>();
-            void Record(string message)
+            void Record(string message, string node = null, string port = null)
             {
                 if (!seen.Add(message)) return;
                 var end = message.IndexOf(']');
                 var code = message.StartsWith("[", StringComparison.Ordinal) && end > 1
                     ? message.Substring(1, end - 1) : "InvalidGraph";
-                report.Error(code, message);
+                report.Error(code, message, node, port);
             }
             if (graph.HasUnresolvedIssues)
-                foreach (var message in graph.Diagnostics) Record(message);
-            foreach (var message in graph.ValidateModel().Messages) Record(message);
+                foreach (var message in graph.Diagnostics)
+                {
+                    graph.DiagnosticTargets.TryGetValue(message, out var target);
+                    Record(message, target.node, target.port);
+                }
+            var validation = graph.ValidateModel();
+            foreach (var message in validation.Messages)
+            {
+                validation.Targets.TryGetValue(message, out var target);
+                Record(message, target.node, target.port);
+            }
+            foreach (var node in graph.Nodes.Values)
+            {
+                if (node.Definition?.Conditional != true) continue;
+                foreach (var port in node.Ports.Values)
+                    if (port.IsConditional && port.Condition == ConditionState.Error)
+                        report.Error("ConditionError", port.ConditionError ?? "端口条件求值失败", Id(node.ID), port.Name);
+            }
             if (!includeTopology) return report;
 
             if (graph.Model.variables.Count != 0)
@@ -168,7 +198,7 @@ namespace Atom.GraphProcessor
                 if (edge == null) continue;
                 report.connections.Add(new GraphLinkInfo
                 {
-                    from = Id(edge.fromNode), fromPort = edge.fromPort,
+                    id = Id(edge.id), from = Id(edge.fromNode), fromPort = edge.fromPort,
                     to = Id(edge.toNode), toPort = edge.toPort
                 });
             }

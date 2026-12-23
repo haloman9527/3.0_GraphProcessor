@@ -4,6 +4,9 @@ namespace Atom.GraphProcessor
 {
     public sealed class GraphEvents
     {
+        private readonly BaseGraphProcessor owner;
+        public GraphEvents() { }
+        internal GraphEvents(BaseGraphProcessor owner) => this.owner = owner;
         private EventStation<Type> m_EventStation = new EventStation<Type>();
 
         public bool HasEvent<TArg>() where TArg : struct, IGraphEvent
@@ -38,7 +41,13 @@ namespace Atom.GraphProcessor
 
         public void Publish<TArg>(in TArg arg) where TArg : struct, IGraphEvent
         {
-            m_EventStation.Publish(typeof(TArg), arg);
+            if (HasEvent<TArg>()) PublishSubscribed(arg);
+        }
+
+        // 隔离捕获参数的委托，未注册事件时不分配闭包。
+        private void PublishSubscribed<TArg>(TArg arg) where TArg : struct, IGraphEvent
+        {
+            GraphEditSession.Publish(owner, () => m_EventStation.Publish(typeof(TArg), arg));
         }
     }
 

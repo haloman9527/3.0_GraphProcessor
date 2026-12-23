@@ -46,6 +46,13 @@ namespace Atom.GraphProcessor.Editors
         public void Init()
         {
             this.RegisterCallback<ClickEvent>(OnClick);
+            var match = BaseGraphProcessor.PortCompatibility(ViewModel.FromPort, ViewModel.ToPort);
+            if (match.Kind == PortConversionKind.Implicit)
+            {
+                AddToClassList("gp-converted");
+                tooltip = "自动转换 · " + match.Converter.Label + (match.Reason == null ? "" : "\n" + match.Reason);
+                edgeControl.tooltip = tooltip;
+            }
             this.DoInit();
         }
 

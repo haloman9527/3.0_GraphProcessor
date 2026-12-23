@@ -9,38 +9,60 @@ namespace Atom.GraphProcessor
         private readonly BaseGraphProcessor graph;
         private readonly GraphNodeRegistry registry;
         private readonly GraphEdit[] edits;
+        private readonly List<GraphRemoval> removals;
         private readonly List<Action> inverse = new List<Action>();
         private readonly Func<BaseGraphProcessor,GraphReport> validate;
         private readonly bool keepHistory;
         private bool applied;
         public override BaseGraphProcessor Target => graph;
         internal bool HasChanges => inverse.Count > 0;
-        public override string Description => edits.Length == 1 && edits[0] != null ? edits[0].op switch
+        public override string Description => edits.Length == 1 && removals != null ? "删除节点" :
+            edits.Length == 1 && edits[0] != null ? edits[0].op switch
         {
             "set" => $"修改 #{edits[0].id} · {edits[0].parameter ?? "value"}",
             "setMany" => $"批量修改 {edits[0].parameter}",
             "layout" => "自动布局", "replace" => "替换节点", "insert" => "插入节点",
             "move" => "移动节点", "add" => "添加节点", "remove" => "删除节点",
-            "addPin" => "添加端口", "removePin" => "移除端口",
+            "addDynamicPort" or "addInstancePort" => "添加端口", "removeDynamicPort" or "removeInstancePort" => "移除端口",
             "connect" => "连接端口", "disconnect" => "断开连接", _ => "编辑图"
         } : $"编辑图 · {edits.Length} 项";
         public GraphEditResult Result { get; private set; }
-        internal BaseConnectionProcessor LastConnection => edits[edits.Length - 1].preparedEdge;
+        internal BaseConnectionProcessor LastConnection => edits[edits.Length - 1]?.preparedEdge;
 
         public GraphEditCommand(BaseGraphProcessor graph, IReadOnlyList<GraphEdit> edits,
             Func<BaseGraphProcessor,GraphReport> validate = null)
-            : this(graph, edits, (graph as IGraphProfile)?.Registry, validate, true) { }
+            : this(graph, edits, validate, true) { }
 
-        internal GraphEditCommand(BaseGraphProcessor graph, IReadOnlyList<GraphEdit> edits, GraphNodeRegistry registry,
+        internal GraphEditCommand(BaseGraphProcessor graph, IReadOnlyList<GraphEdit> edits,
             Func<BaseGraphProcessor,GraphReport> validate, bool keepHistory)
         {
             this.graph = graph ?? throw new ArgumentNullException(nameof(graph));
             if (edits == null || edits.Count == 0) throw new ArgumentException("事务不能为空。");
-            this.registry = registry;
+            registry = graph.NodeDefinitions;
             this.validate = validate;
             this.keepHistory = keepHistory;
             this.edits = new GraphEdit[edits.Count];
-            for (int i = 0; i < edits.Count; i++) this.edits[i] = edits[i]?.Copy();
+            for (int i = 0; i < edits.Count;)
+            {
+                if (!GraphRemoval.CanBatch(edits[i]))
+                {
+                    this.edits[i] = edits[i]?.Copy();
+                    i++;
+                    continue;
+                }
+                int start = i++;
+                while (i < edits.Count && GraphRemoval.CanBatch(edits[i])) i++;
+                removals ??= new List<GraphRemoval>();
+                removals.Add(new GraphRemoval(graph, edits, start, i - start));
+            }
+        }
+
+        internal GraphEditCommand(BaseGraphProcessor graph, GraphRemoval selection)
+        {
+            this.graph = graph;
+            keepHistory = true;
+            edits = new GraphEdit[1];
+            removals = new List<GraphRemoval> { selection };
         }
 
         private static CommandResult Failure(string message) => CommandResult.Failure(new CommandIssue(CommandIssueSeverity.Error, message));
@@ -49,7 +71,8 @@ namespace Atom.GraphProcessor
         {
             if (applied) return Failure("命令已执行。");
             Result = new GraphEditResult { Report = new GraphReport() };
-            int index = -1;
+            int index = -1, nextRemoval = 0;
+            GraphRemoval current = null;
             try
             {
                 // 单次手势允许未接完的业务图。文档提交和显式校验批次执行完整检查。
@@ -58,11 +81,25 @@ namespace Atom.GraphProcessor
                     Result.Report = GraphWorkflow.Inspect(graph, false);
                     if (registry != null)
                         foreach (var n in graph.Nodes.Values)
-                            if (!GraphCapabilities.Accepts(graph, n.Model, registry)) Result.Report.Error("UnknownNode", "节点未注册。", GraphWorkflow.Id(n.ID));
+                            if (!GraphCapabilities.Accepts(graph, n.Model)) Result.Report.Error("UnknownNode", "节点未注册。", GraphWorkflow.Id(n.ID));
                 }
                 if (!Result.Report.IsValid) return Reject();
                 for (index = 0; index < edits.Length; index++)
                 {
+                    if (removals != null && nextRemoval < removals.Count && removals[nextRemoval].Start == index)
+                    {
+                        current = removals[nextRemoval++];
+                        if (!current.Prepare(Result.Report))
+                        {
+                            Result.FailedIndex = index + current.Request;
+                            return Reject();
+                        }
+                        if (keepHistory) Record(current.Undo);
+                        current.Apply(keepHistory);
+                        index += current.Length - 1;
+                        current = null;
+                        continue;
+                    }
                     Edit(edits[index], Result.Report);
                     if (Result.Report.IsValid) continue;
                     Result.FailedIndex = index;
@@ -85,8 +122,9 @@ namespace Atom.GraphProcessor
             }
             catch (Exception ex)
             {
+                if (current != null) index = current.Start + current.Request;
                 if (index >= 0 && index < edits.Length) Result.FailedIndex = index;
-                Result.Report.Error("InvalidEdit", ex.GetBaseException().Message, Result.FailedIndex.HasValue ? edits[index]?.id : null);
+                Result.Report.Error("InvalidEdit", ex.GetBaseException().Message, current?.CurrentId ?? (Result.FailedIndex.HasValue ? edits[index]?.id : null));
                 return Reject();
             }
         }
@@ -137,11 +175,15 @@ namespace Atom.GraphProcessor
                 var index = node.Index;
                 graph.Groups.NodeGroupMap.TryGetValue(node.ID, out var group);
                 var member = group?.Model.nodes.IndexOf(node.ID) ?? -1;
-                foreach (var port in node.Ports.Values)
+                foreach (var port in node.PortValues)
                     while (port.Connections.Count != 0) Disconnect(port.Connections[port.Connections.Count - 1]);
                 Record(() =>
                 {
-                    if (!graph.Nodes.ContainsKey(node.ID)) graph.InsertNode(node, index);
+                    if (graph.Nodes.TryGetValue(node.ID, out var active))
+                    {
+                        if (active != node) throw new InvalidOperationException("节点 ID 已被其他对象占用。");
+                    }
+                    else graph.InsertNode(node, index);
                     if (member >= 0) graph.Groups.InsertNode(group, node, member);
                 });
             }
@@ -150,15 +192,26 @@ namespace Atom.GraphProcessor
 
         private void Disconnect(BaseConnectionProcessor edge)
         {
-            if (keepHistory) Detach(edge);
+            if (keepHistory) Detach(edge, requireOriginal: true);
             else graph.Disconnect(edge);
         }
 
-        private Action Detach(BaseConnectionProcessor edge)
+        private Action Detach(BaseConnectionProcessor edge, bool requireOriginal = false)
         {
             int index = graph.ConnectionIndex(edge), raw = graph.Model.connections.IndexOf(edge.Model);
             int from = edge.FromPort.m_Connections.IndexOf(edge), to = edge.ToPort.m_Connections.IndexOf(edge);
-            void Restore() => graph.RestoreConnection(edge, index, raw, from, to);
+            var output = edge.FromPort;
+            var input = edge.ToPort;
+            long edgeId = edge.ID;
+            void Restore()
+            {
+                // 替换节点允许显式重映射，普通断线撤销只能重新连接原端口。
+                if (requireOriginal && (edge.ID != edgeId || edge.FromPort != output || edge.ToPort != input ||
+                    !graph.Nodes.TryGetValue(edge.FromNodeID, out var source) || source.GetPort(edge.FromPortName) != output ||
+                    !graph.Nodes.TryGetValue(edge.ToNodeID, out var target) || target.GetPort(edge.ToPortName) != input))
+                    throw new InvalidOperationException("原连线或端口身份已变化，拒绝恢复。");
+                graph.RestoreConnection(edge, index, raw, from, to);
+            }
             Record(Restore);
             graph.Disconnect(edge);
             return Restore;
@@ -168,7 +221,11 @@ namespace Atom.GraphProcessor
         {
             if (edit == null) throw new ArgumentException("操作不能为空。");
             if (!edit.Matches(graph)) throw new ArgumentException("编辑目标已失效或属于其他图。");
-            if (edit.op == "addPin" || edit.op == "removePin") { EditPin(edit); return; }
+            if (edit.op is "addDynamicPort" or "removeDynamicPort" or "addInstancePort" or "removeInstancePort")
+            {
+                EditPort(edit);
+                return;
+            }
             if (Advanced(edit, report)) return;
             if ((edit.x.HasValue || edit.y.HasValue) && (edit.op != "add" && edit.op != "move" || !edit.x.HasValue || !edit.y.HasValue))
                 throw new ArgumentException("只有 add、move 可以成对指定 x 和 y。");
@@ -228,7 +285,7 @@ namespace Atom.GraphProcessor
                         report.Error("InvalidVariable", "目标图中缺少兼容的变量，请先在黑板上创建。", edit.id);
                         return;
                     }
-                    if (edit.preparedNode.ID != id || !GraphCapabilities.Accepts(graph, edit.preparedNode.Model, registry))
+                    if (edit.preparedNode.ID != id || !GraphCapabilities.Accepts(graph, edit.preparedNode.Model))
                     {
                         report.Error("UnknownNode", "节点类型未注册。", edit.id);
                         return;
@@ -239,19 +296,21 @@ namespace Atom.GraphProcessor
                 var entry = registry?.Find(edit.type);
                 if (entry == null) { report.Error("UnknownNode", "节点类型未注册。", edit.id); return; }
                 var model = entry.Create();
-                model.id = id;
-                if (edit.x.HasValue) model.position = new InternalVector2Int(edit.x.Value, edit.y.Value);
+                var record = graph.CreateRecord(id, model);
+                if (edit.x.HasValue) record.position = new InternalVector2Int(edit.x.Value, edit.y.Value);
                 if (edit.HasValue) Set(entry, model);
                 else if (edit.parameter != null) throw new ArgumentException("缺少参数值。");
                 if (report.IsValid)
                 {
-                    edit.preparedNode = graph.CreateProcessor(model);
+                    if (!GraphCapabilities.Accepts(graph, model)) { report.Error("UnknownNode", "当前图不允许添加该节点。", edit.id); return; }
+                    edit.preparedNode = graph.CreateProcessor(record);
                     Add(edit.preparedNode);
                 }
                 return;
             }
             if (edit.type != null) throw new ArgumentException("只有 add 支持 type。");
             if (node == null) { report.Error("MissingNode", "节点不存在。", edit.id); return; }
+            node.RequireEditable();
             if (edit.op == "remove" && edit.parameter == null && !edit.HasValue) Remove(node);
             else if (edit.op == "move" && edit.x.HasValue && edit.parameter == null && !edit.HasValue)
             {
@@ -266,10 +325,10 @@ namespace Atom.GraphProcessor
                 Record(() => Move(before));
                 Move(after);
             }
-            else if (edit.op == "set" && edit.HasValue) Set(registry?.Find(node.ModelType), node.Model);
+            else if (edit.op == "set" && edit.HasValue) Set(node.Definition ?? registry?.Find(node.ModelType), node.Model);
             else throw new ArgumentException("未知操作或参数错误，支持 add、remove、move、set、connect、disconnect、setMany、insert、replace、layout。");
 
-            void Set(GraphNodeRegistry.Definition entry, BaseNode model)
+            void Set(GraphNodeRegistry.Definition entry, GraphNodeData model)
             {
                 var parameter = entry?.Find(edit.parameter ?? "value");
                 if (parameter == null) report.Error("UnknownParameter", "参数不可写。", edit.id);

@@ -5,12 +5,13 @@ using System.IO;
 using System.Linq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using Newtonsoft.Json.Serialization;
 using UnityEditor;
 using UnityEngine;
 
 namespace Atom.GraphProcessor.Editors
 {
-    // 仅 apply 和 import-v3 允许另存新资产。
+    // 仅 apply 和 import 允许另存新资产。
     public static class GraphBatch
     {
         [Serializable]
@@ -23,7 +24,7 @@ namespace Atom.GraphProcessor.Editors
             public GraphReport report;
             public GraphDiff diff;
             public object evaluation;
-            public object document;
+            public GraphDocumentV3 document;
             public string kind;
             public string[] operations;
         }
@@ -54,25 +55,72 @@ namespace Atom.GraphProcessor.Editors
 
         public static Item Preview(string path, IReadOnlyList<GraphEdit> edits) => EditAsset(path, null, edits, true);
 
-        public static string SerializeV3(GraphDocumentV3 document) => JsonConvert.SerializeObject(
-            document ?? throw new ArgumentNullException(nameof(document)),
-            new JsonSerializerSettings { TypeNameHandling = TypeNameHandling.None, NullValueHandling = NullValueHandling.Ignore });
+        // Unity 数值类型包含会返回同类对象的计算属性，只交换实际分量。
+        private sealed class DocumentResolver : DefaultContractResolver
+        {
+            protected override IList<JsonProperty> CreateProperties(Type type, MemberSerialization mode)
+            {
+                if (type == typeof(Vector2) || type == typeof(Vector3) || type == typeof(Vector4) || type == typeof(Color))
+                    return type.GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
+                        .Select(field => base.CreateProperty(field, mode)).ToList();
+                return base.CreateProperties(type, mode);
+            }
+        }
 
-        public static Item ImportV3(string templatePath, string destination, string json)
+        [Serializable]
+        private sealed class CurveData { public AnimationCurve curve; }
+
+        private sealed class CurveConverter : JsonConverter
+        {
+            public override bool CanConvert(Type type) => type == typeof(AnimationCurve);
+            public override void WriteJson(JsonWriter writer, object value, JsonSerializer serializer) =>
+                JObject.Parse(JsonUtility.ToJson(new CurveData { curve = (AnimationCurve)value }))["curve"].WriteTo(writer);
+            public override object ReadJson(JsonReader reader, Type type, object value, JsonSerializer serializer)
+            {
+                if (reader.TokenType == JsonToken.Null) return null;
+                var wrapper = new JObject { ["curve"] = JObject.Load(reader) };
+                return JsonUtility.FromJson<CurveData>(wrapper.ToString(Formatting.None)).curve;
+            }
+        }
+
+        private static readonly JsonSerializerSettings Settings = new JsonSerializerSettings
+        {
+            TypeNameHandling = TypeNameHandling.None, MissingMemberHandling = MissingMemberHandling.Error,
+            MetadataPropertyHandling = MetadataPropertyHandling.Ignore, DateParseHandling = DateParseHandling.None,
+            NullValueHandling = NullValueHandling.Ignore, ObjectCreationHandling = ObjectCreationHandling.Replace,
+            ContractResolver = new DocumentResolver(), Converters = { new VariableWriter(), new CurveConverter() }
+        };
+
+        public static string Serialize(GraphDocumentV3 document) => JsonConvert.SerializeObject(
+            document ?? throw new ArgumentNullException(nameof(document)), Settings);
+
+        public static Item Import(string templatePath, string destination, string json)
             => EditAsset(templatePath, destination, null, false, json ?? throw new ArgumentNullException(nameof(json)));
 
-        private static BaseGraphProcessor DecodeV3(string json, BaseGraphProcessor template, IGraphProfile profile)
+        private static BaseGraphProcessor Decode(string json, BaseGraphProcessor template)
         {
             using var reader = new JsonTextReader(new StringReader(json)) { DateParseHandling = DateParseHandling.None };
             var token = JObject.Load(reader, new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
             if (reader.Read()) throw new FormatException("图文档之后存在额外数据。");
-            var doc = token.ToObject<GraphDocumentV3>(JsonSerializer.Create(new JsonSerializerSettings
+            var serializer = JsonSerializer.Create(Settings);
+            serializer.NullValueHandling = NullValueHandling.Include;
+            var doc = token.ToObject<GraphDocumentV3>(serializer);
+            // 仅按当前图已注册的字段类型还原复杂参数。标量继续由参数的有界转换规则校验。
+            foreach (var node in doc.nodes ?? throw new FormatException("缺少节点列表。"))
             {
-                TypeNameHandling = TypeNameHandling.None, MissingMemberHandling = MissingMemberHandling.Error,
-                MetadataPropertyHandling = MetadataPropertyHandling.Ignore, DateParseHandling = DateParseHandling.None
-            }));
-            if (template is SampleGraphProcessor) return doc.Build<SampleGraph>(profile.Kind, profile.Registry);
-            if (template is RelationGraphProcessor) return doc.Build<RelationGraph>(profile.Kind, profile.Registry);
+                if (node?.parameters == null) throw new FormatException("缺少节点参数。");
+                var definition = template.NodeDefinitions.Find(node.type);
+                foreach (var key in node.parameters.Keys.ToArray())
+                {
+                    if (!(node.parameters[key] is JToken raw)) continue;
+                    var type = definition?.Find(key)?.ValueType;
+                    if (type == null || type == typeof(object) || type.IsPrimitive || type == typeof(string) || typeof(UnityEngine.Object).IsAssignableFrom(type))
+                        throw new FormatException($"参数 {node.type}.{key} 不接受复杂值。");
+                    node.parameters[key] = raw.ToObject(type, serializer);
+                }
+            }
+            var readerAdapter = GraphCapabilities.Get<IGraphDocumentReader>(template);
+            if (readerAdapter != null) return readerAdapter.Read(doc, template.NodeDefinitions);
             throw new NotSupportedException("当前图没有 v3 交换适配器。");
         }
 
@@ -93,27 +141,27 @@ namespace Atom.GraphProcessor.Editors
                 }
                 var source = AssetDatabase.LoadMainAssetAtPath(path) as ScriptableObject;
                 if (!source || !(source is IGraphAsset asset) || UnityEditor.SerializationUtility.HasManagedReferencesWithMissingTypes(source)
-                    || !(asset.LoadGraph() is BaseGraph data) || !asset.GraphType.IsInstanceOfType(data))
+                    || !(asset.LoadGraph() is Graph data) || !asset.GraphType.IsInstanceOfType(data.data))
                 {
                     item.report.Error("InvalidAsset", "需要可完整加载的图主资产。");
                     return item;
                 }
-                var draft = (BaseGraphProcessor)ViewModelFactory.ProduceViewModel(GraphRuntimeUtil.Clone(data));
-                if (!(draft is IGraphProfile profile))
+                var draft = GraphRuntimeUtil.Clone(data).CreateProcessor();
+                if (draft?.NodeDefinitions == null)
                 {
                     item.report.Error("UnsupportedOperation", "该图未声明可编辑的节点集合。");
                     return item;
                 }
-                item.kind = profile.Kind;
+                item.kind = draft.NodeDefinitions.Kind;
                 if (document != null)
                 {
-                    var imported = DecodeV3(document, draft, profile);
-                    item.report = ((IGraphProfile)imported).Validate(false);
-                    if (item.report.IsValid) WriteCopy(source, imported.Model, destination, item);
+                    var imported = Decode(document, draft);
+                    item.report = imported.Validate();
+                    if (item.report.IsValid) WriteCopy(source, imported, destination, item);
                     return item;
                 }
                 var before = GraphWorkflow.Inspect(draft);
-                var result = GraphTransaction.ApplyOwned(draft, profile.Registry, edits, _ => profile.Validate(false));
+                var result = GraphTransaction.ApplyOwned(draft, edits, g => g.Validate());
                 item.report = result.Report;
                 item.failedIndex = result.FailedIndex ?? -1;
                 if (result.Graph == null) return item;
@@ -136,14 +184,15 @@ namespace Atom.GraphProcessor.Editors
                     if (unplaced.Contains(node.id)) { node.position = new InternalVector2Int(checked(x + 280), y); y += 160; }
                 item.diff = GraphDiff.Between(before, GraphWorkflow.Inspect(result.Graph));
                 if (preview) { item.ok = true; return item; }
-                WriteCopy(source, model, destination, item);
+                WriteCopy(source, result.Graph, destination, item);
             }
             catch (Exception ex) { item.report.Error("AssetError", ex.GetBaseException().Message); }
             return item;
         }
 
-        private static void WriteCopy(ScriptableObject source, BaseGraph model, string destination, Item item)
+        private static void WriteCopy(ScriptableObject source, BaseGraphProcessor graph, string destination, Item item)
         {
+            var model = graph.CreateSaveSnapshot();
             var copy = UnityEngine.Object.Instantiate(source);
             try
             {
@@ -201,34 +250,32 @@ namespace Atom.GraphProcessor.Editors
                     return item;
                 }
                 var model = asset.LoadGraph();
-                if (model == null || !asset.GraphType.IsInstanceOfType(model))
+                if (model == null || !asset.GraphType.IsInstanceOfType(model.data))
                 {
                     item.report.Error("InvalidAsset", "资产未初始化或图类型不匹配。");
                     return item;
                 }
-                var graph = ViewModelFactory.ProduceViewModel(GraphRuntimeUtil.Clone(model)) as BaseGraphProcessor;
+                var graph = GraphRuntimeUtil.Clone(model).CreateProcessor();
                 if (graph == null) throw new InvalidOperationException("未注册图处理器。");
-                var profile = graph as IGraphProfile;
-                item.kind = profile?.Kind;
+                item.kind = graph.NodeDefinitions?.Kind;
                 var commands = new List<string> { "inspect", "validate", "diff" };
-                if (profile != null && source is ScriptableObject) commands.AddRange(new[] { "apply", "preview" });
-                item.report = profile?.Validate(operation == "inspect") ?? GraphWorkflow.Inspect(graph, operation == "inspect");
-                bool supportsV3 = graph is SampleGraphProcessor || graph is RelationGraphProcessor;
-                if (item.report.IsValid && graph is IGraphExporter && graph.Model.variables.Count == 0) commands.Add("export");
-                if (supportsV3 && source is ScriptableObject) commands.Add("import-v3");
-                if (supportsV3 && item.report.IsValid) commands.Add("export-v3");
+                if (graph.NodeDefinitions != null && source is ScriptableObject) commands.AddRange(new[] { "apply", "preview" });
+                if (operation == "validate" || operation == "inspect")
+                {
+                    item.report = GraphAssetDiagnostics.Check(graph, asset, operation == "inspect");
+                    GraphAssetDiagnostics.CheckSavedReferences(source, item.report);
+                }
+                else item.report = graph.Validate();
+                bool supportsExchange = item.kind != null && GraphCapabilities.Get<IGraphDocumentReader>(graph) != null;
+                if (supportsExchange && source is ScriptableObject) commands.Add("import");
+                if (supportsExchange && item.report.IsValid) commands.Add("export");
                 if (graph is IGraphOperations declared) commands.AddRange(declared.Operations);
                 item.operations = commands.ToArray();
                 if (operation != "inspect" && operation != "validate")
                 {
-                    if (operation == "export-v3" && supportsV3)
+                    if (operation == "export" && supportsExchange)
                     {
                         if (item.report.IsValid) item.document = GraphDocumentV3.Export(graph);
-                    }
-                    else if (operation == "export" && graph is IGraphExporter exporter)
-                    {
-                        if (graph.Model.variables.Count != 0) item.report.Error("UnsupportedOperation", "旧版文档无法保存黑板变量，请使用 export-v3。");
-                        else if (item.report.IsValid) item.document = exporter.ExportDocument();
                     }
                     else if (graph is IGraphOperations operations && operations.Operations.Contains(operation))
                     {
@@ -267,11 +314,11 @@ namespace Atom.GraphProcessor.Editors
                 GraphEdit[] edits = null;
                 if (operation == "diff" ? paths.Count != 1 || string.IsNullOrEmpty(other) : other != null)
                     throw new ArgumentException("diff 需要单个源资产和 -graphCompare 目标资产。");
-                if (operation != "import-v3" && documentFile != null) throw new ArgumentException("仅 import-v3 接受 -graphDocument。");
-                if (operation == "import-v3")
+                if (operation != "import" && documentFile != null) throw new ArgumentException("仅 import 接受 -graphDocument。");
+                if (operation == "import")
                 {
                     if (paths.Count != 1 || editFile != null || string.IsNullOrEmpty(destination) || !Path.IsPathRooted(documentFile))
-                        throw new ArgumentException("import-v3 需要单个模板资产、-graphDocument 绝对路径及 -graphDestination 新资产路径。");
+                        throw new ArgumentException("import 需要单个模板资产、-graphDocument 绝对路径及 -graphDestination 新资产路径。");
                 }
                 else if (operation == "apply" || operation == "preview")
                 {
@@ -303,7 +350,7 @@ namespace Atom.GraphProcessor.Editors
                     throw new ArgumentException("需要 -graphAsset Assets/... 和有效的 -graphOperation。");
                 foreach (var path in paths)
                 {
-                    var item = operation == "import-v3" ? ImportV3(path, destination, File.ReadAllText(documentFile)) :
+                    var item = operation == "import" ? Import(path, destination, File.ReadAllText(documentFile)) :
                         operation == "apply" ? SaveCopy(path, destination, edits) :
                         operation == "preview" ? Preview(path, edits) : operation == "diff" ? Compare(path, other) : Process(path, operation);
                     response.results.Add(item);
@@ -315,8 +362,7 @@ namespace Atom.GraphProcessor.Editors
             response.ok = response.exitCode == 0;
             try
             {
-                var json = JsonConvert.SerializeObject(response, new JsonSerializerSettings { TypeNameHandling = TypeNameHandling.None,
-                    NullValueHandling = NullValueHandling.Ignore, Converters = { new VariableWriter() } });
+                var json = JsonConvert.SerializeObject(response, Settings);
                 if (output != null)
                 {
                     if (!Path.IsPathRooted(output) || !output.EndsWith(".json", StringComparison.OrdinalIgnoreCase))

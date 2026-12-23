@@ -11,9 +11,6 @@ namespace Atom.GraphProcessor.Editors
 {
     internal static class BlueprintArt
     {
-        private static readonly string[] Keys = ("atom ice help graph undo redo fit full panel left float search path minus plus close " +
-            "bolt target curve damage number layers reset unlink config").Split(' ');
-        private static Texture2D atlas;
         internal static Color ColorOf(string hex)
         {
             ColorUtility.TryParseHtmlString(hex, out var color);
@@ -21,12 +18,11 @@ namespace Atom.GraphProcessor.Editors
         }
         internal static void Icon(Image image, string key, int size, string tint = "#c5cbd5")
         {
-            if (!atlas) atlas = Resources.Load<Texture2D>("GraphProcessor/Textures/BlueprintIcons");
-            int index = Array.IndexOf(Keys, key == "log" ? "layers" : key);
-            if (index < 0) index = 3;
-            image.image = atlas;
-            image.uv = new Rect(index % 8 / 8f, (3 - index / 8) / 4f, 1f / 8, .25f);
-            image.tintColor = ColorOf(tint);
+            Icon(image, key, size, ColorOf(tint));
+        }
+        internal static void Icon(Image image, string key, int size, Color tint)
+        {
+            GraphIconRegistry.Resolve(key).Apply(image, tint);
             image.pickingMode = PickingMode.Ignore;
             image.style.width = size;
             image.style.height = size;
@@ -45,7 +41,8 @@ namespace Atom.GraphProcessor.Editors
             p.ClosePath();
             p.Fill();
         }
-        internal static Image Glyph(string key, int size = 16, string tint = "#c5cbd5")
+        internal static Image Glyph(string key, int size = 16, string tint = "#c5cbd5") => Glyph(key, size, ColorOf(tint));
+        internal static Image Glyph(string key, int size, Color tint)
         {
             var image = new Image();
             Icon(image, key, size, tint);

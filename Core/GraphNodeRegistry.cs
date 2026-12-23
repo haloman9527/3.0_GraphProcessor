@@ -7,12 +7,47 @@ namespace Atom.GraphProcessor
     // 由宿主显式注册，禁止按文档中的类型名反射构造节点。
     public sealed partial class GraphNodeRegistry
     {
-        public sealed partial class Definition
+        // 可选的文档类型标识。只做节点编辑时可以省略。
+        public string Kind { get; }
+        public GraphNodeRegistry(string kind = null)
+        {
+            if (kind != null && string.IsNullOrWhiteSpace(kind)) throw new ArgumentException("图类型标识不能为空。", nameof(kind));
+            Kind = kind;
+        }
+
+        public sealed class Definition
         {
             public string Key { get; internal set; }
+            public int Version { get; internal set; }
+
+            internal GraphNodeData Decode(GraphDocumentV3.Node record)
+            {
+                int version = record.nodeVersion ?? 1;
+                if (version != Version) throw new FormatException($"#{record.id} {Key} 不支持版本 {version}，当前版本 {Version}。");
+                var model = Create();
+                try
+                {
+                    foreach (var field in record.parameters)
+                    {
+                        if (!Parameters.TryGetValue(field.Key, out var parameter)) throw new FormatException($"参数 {field.Key} 未注册。");
+                        parameter.Set(model, GraphRuntimeUtil.CloneValue(field.Value));
+                    }
+                }
+                catch (Exception e) { throw new FormatException($"#{record.id} {Key} 读取失败，{e.Message}", e); }
+                return model;
+            }
+            internal void Encode(GraphNodeData model, GraphDocumentV3.Node record)
+            {
+                if (model is INativeAssetNode) throw new NotSupportedException("交换文档无法表示节点的资产引用，请保存原生图资产。");
+                record.type = Key;
+                if (Version > 1) record.nodeVersion = Version;
+                foreach (var p in Parameters.Values) record.parameters.Add(p.Name, GraphRuntimeUtil.CloneValue(p.Read(model)));
+            }
+
             internal bool Conditional;
+            public bool HasInputConditions { get; internal set; }
             public Type ModelType { get; internal set; }
-            public Func<BaseNode> Create { get; internal set; }
+            public Func<GraphNodeData> Create { get; internal set; }
             public IReadOnlyDictionary<string,Parameter> Parameters { get; internal set; }
             public NodePresentation Presentation { get; internal set; }
             public IReadOnlyList<NodePortDefinition> Ports { get; internal set; } = Array.Empty<NodePortDefinition>();
@@ -22,7 +57,7 @@ namespace Atom.GraphProcessor
                 if (parameter != null && (parameter.MemberName == null || parameter.MemberName == member)) return parameter;
                 return Parameters.Values.FirstOrDefault(p => p.MemberName == member);
             }
-            public Parameter Find(string name) => name != null && Parameters.TryGetValue(Schema.Fields.TryGetValue(name, out var current) ? current : name, out var value) ? value : null;
+            public Parameter Find(string name) => name != null && Parameters.TryGetValue(name, out var value) ? value : null;
         }
 
         public sealed class Parameter
@@ -33,11 +68,11 @@ namespace Atom.GraphProcessor
             public string Label { get; private set; }
             public Type ValueType { get; private set; }
             public Type ModelType { get; private set; }
-            public Func<BaseNode, object> Read { get; private set; }
-            private Action<BaseNode, object> write;
+            public Func<GraphNodeData, object> Read { get; private set; }
+            private Action<GraphNodeData, object> write;
 
-            public static Parameter Bind<TNode,T>(string name, string label, Func<TNode,T> get, Action<TNode,T> set,
-                Action<PropertyBuilder<TNode,T>> configure = null) where TNode : BaseNode
+            internal static Parameter Bind<TNode,T>(string name, string label, Func<TNode,T> get, Action<TNode,T> set,
+                Action<PropertyBuilder<TNode,T>> configure = null) where TNode : GraphNodeData
             {
                 if (string.IsNullOrWhiteSpace(name) || get == null || set == null) throw new ArgumentException("参数定义不完整。");
                 var parameter = new Parameter { Name = name, Label = label, ValueType = typeof(T), ModelType = typeof(TNode),
@@ -51,7 +86,7 @@ namespace Atom.GraphProcessor
                 return parameter;
             }
 
-            public void Set(BaseNode model, object value) => write(model, Normalize(value));
+            public void Set(GraphNodeData model, object value) => write(model, Normalize(value));
 
             public object Normalize(object value)
             {
@@ -84,10 +119,7 @@ namespace Atom.GraphProcessor
         public Definition Find(string key) => key != null && byKey.TryGetValue(key, out var value) ? value : null;
         public Definition Find(Type type) => byType.TryGetValue(type, out var value) ? value : null;
 
-        public GraphNodeRegistry Register<T>(string key, params Parameter[] parameters) where T : BaseNode, new()
-            => Add(Build<T>(key, parameters));
-
-        public GraphNodeRegistry Define<T>(Action<NodeBuilder<T>> define) where T : BaseNode, new()
+        public GraphNodeRegistry Define<T>(Action<NodeBuilder<T>> define) where T : GraphNodeData, new()
         {
             if (define == null) throw new ArgumentNullException(nameof(define));
             var builder = new NodeBuilder<T>();
@@ -114,8 +146,8 @@ namespace Atom.GraphProcessor
             return this;
         }
 
-        internal static Definition Build<T>(string key, IEnumerable<Parameter> parameters, NodePresentation presentation = null,
-            IReadOnlyList<NodePortDefinition> ports = null) where T : BaseNode, new()
+        internal static Definition Build<T>(string key, IEnumerable<Parameter> parameters, NodePresentation presentation,
+            IReadOnlyList<NodePortDefinition> ports) where T : GraphNodeData, new()
         {
             var fields = new Dictionary<string,Parameter>();
             foreach (var p in parameters)
@@ -125,16 +157,16 @@ namespace Atom.GraphProcessor
             }
             var entry = new Definition { Key = key, ModelType = typeof(T),
                 Parameters = new System.Collections.ObjectModel.ReadOnlyDictionary<string,Parameter>(fields) };
-            entry.Create = () => { var item = new T(); entry.Stamp(item); return item; };
+            entry.Create = () => new T();
             entry.Presentation = presentation;
-            if (ports != null) entry.Ports = ports;
+            entry.Ports = ports;
             return entry;
         }
 
         private void Check(Definition entry)
         {
-            if (string.IsNullOrWhiteSpace(entry.Key) || entry.Key == "$get" || entry.Key == "$set" || byKey.ContainsKey(entry.Key) || byType.ContainsKey(entry.ModelType) ||
-                entry.Schema.Keys.Any(k => k == "$get" || k == "$set" || byKey.ContainsKey(k)))
+            bool Reserved(string key) => key == "$get" || key == "$set" || key == "$convert" || byKey.ContainsKey(key);
+            if (string.IsNullOrWhiteSpace(entry.Key) || Reserved(entry.Key) || byType.ContainsKey(entry.ModelType))
                 throw new ArgumentException($"缺失或重复的节点注册 {entry.Key}。");
         }
 
@@ -142,7 +174,6 @@ namespace Atom.GraphProcessor
         {
             Check(entry);
             byKey.Add(entry.Key, entry);
-            foreach (var alias in entry.Schema.Keys) byKey.Add(alias, entry);
             byType.Add(entry.ModelType, entry);
             ordered.Add(entry);
             return this;

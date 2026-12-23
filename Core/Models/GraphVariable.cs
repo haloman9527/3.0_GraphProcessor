@@ -107,8 +107,8 @@ namespace Atom.GraphProcessor
     }
 
     // 加载时先构建端口再绑定所属图，需要保留引用创建时的类型以验证历史连线。
-    [Serializable, NodeMenu("变量", hidden = true), NodeTitleColor(.88f, .56f, .21f)]
-    public sealed class GraphVariableNode : BaseNode
+    [Serializable]
+    public sealed class GraphVariableNode : GraphNodeData
     {
 #if UNITY_5_3_OR_NEWER
         [UnityEngine.HideInInspector]

@@ -45,9 +45,17 @@ namespace Atom.GraphProcessor.Editors
 
         internal static bool CanDropVariable(GraphVariable item, PortProcessor port, bool alt) => port == null
             ? !alt || !item.readOnly
-            : !port.IsExecution && port.PortType == item.ValueType &&
+            : !port.IsExecution && port.IsActive && VariableMatches(item, port) &&
               (port.Capacity != BasePort.Capacity.Single || port.Connections.Count == 0) &&
               (port.Direction.IsInput() || !item.readOnly);
+
+        private static bool VariableMatches(GraphVariable item, PortProcessor port)
+        {
+            if (port.IsWildcard) return port.PortType == typeof(object) || port.PortType == item.ValueType;
+            var registry = PortConverterRegistry.For(port.Owner?.Owner);
+            return port.Direction.IsInput() ? registry.Resolve(item.ValueType, port.PortType).CanConnect
+                : registry.Resolve(port.PortType, item.ValueType).CanConnect;
+        }
 
         private void DragVariable(DragUpdatedEvent e)
         {

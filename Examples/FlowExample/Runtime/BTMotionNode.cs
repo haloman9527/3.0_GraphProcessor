@@ -25,7 +25,7 @@ public sealed class BTMotionNodeDefinition : NodeDefinition<BTMotionNode>
 [ViewModel(typeof(BTMotionNode))]
 public class BTMotionNodeProcessor : BTBaseNodeProcessor
 {
-    public BTMotionNodeProcessor(BTMotionNode model) : base(model)
+    public BTMotionNodeProcessor(GraphNode record) : base(record)
     {
         
     }

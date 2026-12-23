@@ -18,6 +18,7 @@
 
 #if UNITY_EDITOR
 using System;
+using System.Linq;
 using System.Collections.Generic;
 using Atom.UnityEditors;
 using UnityEditor;
@@ -29,13 +30,7 @@ namespace Atom.GraphProcessor.Editors
 {
     public abstract partial class BaseGraphView
     {
-        private enum SelectionAlignMode
-        {
-            Left,
-            Right,
-            Top,
-            Bottom,
-        }
+        private readonly GraphSelectionLayoutController layoutController;
 
         private readonly List<BasePortView> m_CompatibilityPreviewPorts = new List<BasePortView>(32);
         private BasePortView m_CompatibilityPreviewSource;
@@ -135,6 +130,41 @@ namespace Atom.GraphProcessor.Editors
 
         public override void BuildContextualMenu(ContextualMenuPopulateEvent evt)
         {
+            var element = evt.target as VisualElement;
+            var port = (element as BasePortView ?? element?.GetFirstAncestorOfType<BasePortView>())?.ViewModel;
+            if (port != null && (port.IsPlaceholder || ViewModel.QuarantinedConnections.Any(e => e.FromPort == port || e.ToPort == port)))
+            {
+                evt.menu.MenuItems().Clear();
+                foreach (var edge in ViewModel.QuarantinedConnections.Where(e => e.FromPort == port || e.ToPort == port))
+                {
+                    var peer = edge.FromPort == port ? edge.ToNode : edge.FromNode;
+                    evt.menu.AppendAction($"定位关联节点/{peer.Title} · #{peer.ID} · 连线 #{edge.ID}", _ => Context.graphWindow.PingNode(peer.ID));
+                    var path = $"修复连线 #{edge.ID} · {peer.Title}/";
+                    var remove = new RepairPortCommand(port, connection: edge);
+                    if (remove.CanApply(out _)) evt.menu.AppendAction(path + "断开此连线", _ => Context.Do(remove));
+                    foreach (var candidate in port.Owner.Ports.Values)
+                    {
+                        var repair = new RepairPortCommand(port, candidate, edge);
+                        if (repair.CanApply(out _)) evt.menu.AppendAction(path + (candidate == port ? "恢复此连线" : "映射到 " + candidate.Name), _ => Context.Do(repair));
+                    }
+                }
+                if (port.Status == PortStatus.Unresolved || ViewModel.QuarantinedConnections.Any(e =>
+                    e.FromPort == port && e.ToPort.Status == PortStatus.Unresolved || e.ToPort == port && e.FromPort.Status == PortStatus.Unresolved))
+                    evt.menu.AppendAction("恢复节点脚本后重新加载", _ => { }, DropdownMenuAction.Status.Disabled);
+                else
+                {
+                    foreach (var other in port.Owner.Ports.Values)
+                    {
+                        if (!new RepairPortCommand(port, other).CanApply(out _)) continue;
+                        evt.menu.AppendAction("重新映射/" + (other.DisplayName ?? other.Name) + " · " + other.Name,
+                            _ => Context.Do(new RepairPortCommand(port, other)));
+                    }
+                    evt.menu.AppendAction(port.IsPlaceholder ? "移除孤立端口及异常连线" : "断开此端口的异常连线",
+                        _ => Context.Do(new RepairPortCommand(port)));
+                }
+                evt.StopPropagation();
+                return;
+            }
             var mousePosition = evt.mousePosition;
             var localMousePosition = contentViewContainer.WorldToLocal(mousePosition);
             foreach (var item in selection)
@@ -197,12 +227,12 @@ namespace Atom.GraphProcessor.Editors
             evt.menu.AppendAction("Selection/Cut", _ => CutSelectionToClipboard(), _ => selection.Count > 0 ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Disabled);
             evt.menu.AppendAction("Selection/Paste", _ => PasteClipboard(), _ => HasClipboardData() ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Disabled);
             evt.menu.AppendAction("Selection/Duplicate", _ => DuplicateSelection(), _ => selection.Count > 0 ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Disabled);
-            evt.menu.AppendAction("Selection/Align Left", _ => AlignSelection(SelectionAlignMode.Left), _ => HasAtLeastTwoSelectedScopes() ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Disabled);
-            evt.menu.AppendAction("Selection/Align Right", _ => AlignSelection(SelectionAlignMode.Right), _ => HasAtLeastTwoSelectedScopes() ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Disabled);
-            evt.menu.AppendAction("Selection/Align Top", _ => AlignSelection(SelectionAlignMode.Top), _ => HasAtLeastTwoSelectedScopes() ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Disabled);
-            evt.menu.AppendAction("Selection/Align Bottom", _ => AlignSelection(SelectionAlignMode.Bottom), _ => HasAtLeastTwoSelectedScopes() ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Disabled);
-            evt.menu.AppendAction("Selection/Distribute Horizontal", _ => DistributeSelectionHorizontal(), _ => HasAtLeastThreeSelectedScopes() ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Disabled);
-            evt.menu.AppendAction("Selection/Distribute Vertical", _ => DistributeSelectionVertical(), _ => HasAtLeastThreeSelectedScopes() ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Disabled);
+            evt.menu.AppendAction("Selection/Align Left", _ => AlignSelectionLeft(), _ => layoutController.HasSelection(2) ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Disabled);
+            evt.menu.AppendAction("Selection/Align Right", _ => AlignSelectionRight(), _ => layoutController.HasSelection(2) ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Disabled);
+            evt.menu.AppendAction("Selection/Align Top", _ => AlignSelectionTop(), _ => layoutController.HasSelection(2) ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Disabled);
+            evt.menu.AppendAction("Selection/Align Bottom", _ => AlignSelectionBottom(), _ => layoutController.HasSelection(2) ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Disabled);
+            evt.menu.AppendAction("Selection/Distribute Horizontal", _ => DistributeSelectionHorizontal(), _ => layoutController.HasSelection(3) ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Disabled);
+            evt.menu.AppendAction("Selection/Distribute Vertical", _ => DistributeSelectionVertical(), _ => layoutController.HasSelection(3) ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Disabled);
 
             switch (evt.target)
             {
@@ -242,28 +272,13 @@ namespace Atom.GraphProcessor.Editors
 
         protected virtual void BuildNodeMenu(NodeMenuWindow nodeMenu)
         {
-            if (ViewModel is IGraphProfile profile)
+            var registry = ViewModel.NodeDefinitions;
+            if (registry == null) return;
+            foreach (var entry in registry.Entries)
             {
-                foreach (var entry in profile.Registry.Entries)
-                {
-                    if (entry.Presentation is NodePresentation display)
-                    {
-                        if (!display.Hidden) nodeMenu.entries.Add(new NodeMenuWindow.NodeEntry(display.Path, display.Path.Split('/'), entry.ModelType));
-                        continue;
-                    }
-                    var info = GraphProcessorUtil.GetNodeStaticInfo(entry.ModelType);
-                    if (!info.Hidden) nodeMenu.entries.Add(new NodeMenuWindow.NodeEntry(info.Path, info.Menu, entry.ModelType));
-                }
-                return;
-            }
-            foreach (var nodeInfo in GraphProcessorUtil.GetNodeStaticInfos())
-            {
-                if (nodeInfo.Hidden)
-                    continue;
-
-                var path = nodeInfo.Path;
-                var menu = nodeInfo.Menu;
-                nodeMenu.entries.Add(new NodeMenuWindow.NodeEntry(path, menu, nodeInfo.NodeType));
+                var display = entry.Presentation;
+                if (display.Hidden) continue;
+                nodeMenu.entries.Add(new NodeMenuWindow.NodeEntry(display.Path, display.Path.Split('/'), entry.ModelType));
             }
         }
 
@@ -329,9 +344,11 @@ namespace Atom.GraphProcessor.Editors
             if (fromPortView == null || toPortView == null || fromPortView.direction == toPortView.direction)
                 return false;
             // 允许从输入端反向拖拽，类型检查始终按输出到输入的顺序执行。
-            return fromPortView.direction == Direction.Output
-                ? ViewModel.CanConnect(fromPortView.ViewModel, toPortView.ViewModel, out _)
-                : ViewModel.CanConnect(toPortView.ViewModel, fromPortView.ViewModel, out _);
+            var from = fromPortView.direction == Direction.Output ? fromPortView.ViewModel : toPortView.ViewModel;
+            var to = fromPortView.direction == Direction.Output ? toPortView.ViewModel : fromPortView.ViewModel;
+            if (ViewModel.CanConnect(from, to, out _)) return true;
+            return from?.Owner?.Owner == ViewModel && to?.Owner?.Owner == ViewModel && from.IsActive && to.IsActive &&
+                BaseGraphProcessor.PortCompatibility(from, to).Kind == PortConversionKind.Explicit;
         }
 
         internal bool CanDrop(BasePortView output, BasePortView input)
@@ -347,13 +364,11 @@ namespace Atom.GraphProcessor.Editors
                 if (nodeType == null)
                     return null;
 
-                var model = Activator.CreateInstance(nodeType) as BaseNode;
+                var model = Activator.CreateInstance(nodeType) as GraphNodeData;
                 if (model == null)
                     return null;
 
-                model.id = GraphProcessorUtil.GenerateId();
-                model.position = InternalVector2Int.zero;
-                return ViewModel.CreateProcessor(model);
+                return ViewModel.CreateProcessor(ViewModel.CreateRecord(GraphProcessorUtil.GenerateId(), model));
             }
             catch
             {
@@ -384,9 +399,10 @@ namespace Atom.GraphProcessor.Editors
                     if (targetPort == sourcePortView)
                         continue;
                     if (sourcePortView.direction == targetPort.direction) continue;
-                    bool allowed = IsCompatible(sourcePortView, targetPort, null);
-                    targetPort.EnableInClassList("port-compatible", allowed);
-                    targetPort.EnableInClassList("gp-rejected", !allowed);
+                    var from = sourcePortView.direction == Direction.Output ? sourcePortView : targetPort;
+                    var to = from == sourcePortView ? targetPort : sourcePortView;
+                    var match = BaseGraphProcessor.PortCompatibility(from.ViewModel, to.ViewModel);
+                    targetPort.ShowCompatibility(IsCompatible(sourcePortView, targetPort, null), match);
                     m_CompatibilityPreviewPorts.Add(targetPort);
                 }
             }
@@ -401,10 +417,7 @@ namespace Atom.GraphProcessor.Editors
             }
 
             for (var i = 0; i < m_CompatibilityPreviewPorts.Count; i++)
-            {
-                m_CompatibilityPreviewPorts[i].RemoveFromClassList("port-compatible");
-                m_CompatibilityPreviewPorts[i].RemoveFromClassList("gp-rejected");
-            }
+                m_CompatibilityPreviewPorts[i].ClearCompatibility();
             m_CompatibilityPreviewPorts.Clear();
         }
 
@@ -432,181 +445,12 @@ namespace Atom.GraphProcessor.Editors
             return EventPropagation.Stop;
         }
 
-        public void AlignSelectionLeft()
-        {
-            AlignSelection(SelectionAlignMode.Left);
-        }
-
-        public void AlignSelectionRight()
-        {
-            AlignSelection(SelectionAlignMode.Right);
-        }
-
-        public void AlignSelectionTop()
-        {
-            AlignSelection(SelectionAlignMode.Top);
-        }
-
-        public void AlignSelectionBottom()
-        {
-            AlignSelection(SelectionAlignMode.Bottom);
-        }
-
-        public void DistributeSelectionHorizontal()
-        {
-            if (!TryGetSelectedScopes(out var scopes) || scopes.Count < 3)
-                return;
-
-            scopes.Sort((a, b) => a.Position.x.CompareTo(b.Position.x));
-            var first = scopes[0].Position.x;
-            var last = scopes[scopes.Count - 1].Position.x;
-            if (first == last)
-                return;
-
-            var step = (last - first) / (float)(scopes.Count - 1);
-            var newPos = new Dictionary<IGraphElementProcessor_Scope, Rect>(scopes.Count);
-            for (var i = 1; i < scopes.Count - 1; i++)
-            {
-                var scope = scopes[i];
-                var p = scope.Position;
-                p.x = Mathf.RoundToInt(first + step * i);
-                AddMoveIfChanged(newPos, scope, p);
-            }
-
-            if (newPos.Count > 0)
-                Context.Do(new MoveElementsCommand(newPos));
-        }
-
-        public void DistributeSelectionVertical()
-        {
-            if (!TryGetSelectedScopes(out var scopes) || scopes.Count < 3)
-                return;
-
-            scopes.Sort((a, b) => a.Position.y.CompareTo(b.Position.y));
-            var first = scopes[0].Position.y;
-            var last = scopes[scopes.Count - 1].Position.y;
-            if (first == last)
-                return;
-
-            var step = (last - first) / (float)(scopes.Count - 1);
-            var newPos = new Dictionary<IGraphElementProcessor_Scope, Rect>(scopes.Count);
-            for (var i = 1; i < scopes.Count - 1; i++)
-            {
-                var scope = scopes[i];
-                var p = scope.Position;
-                p.y = Mathf.RoundToInt(first + step * i);
-                AddMoveIfChanged(newPos, scope, p);
-            }
-
-            if (newPos.Count > 0)
-                Context.Do(new MoveElementsCommand(newPos));
-        }
-
-        private bool HasAtLeastTwoSelectedScopes()
-        {
-            return TryGetSelectedScopes(out var scopes) && scopes.Count >= 2;
-        }
-
-        private bool HasAtLeastThreeSelectedScopes()
-        {
-            return TryGetSelectedScopes(out var scopes) && scopes.Count >= 3;
-        }
-
-        private void AlignSelection(SelectionAlignMode mode)
-        {
-            if (!TryGetSelectedScopes(out var scopes) || scopes.Count < 2)
-                return;
-
-            var target = GetAlignTarget(scopes, mode);
-            var newPos = new Dictionary<IGraphElementProcessor_Scope, Rect>(scopes.Count);
-            foreach (var scope in scopes)
-            {
-                var p = scope.Position;
-                switch (mode)
-                {
-                    case SelectionAlignMode.Left:
-                    case SelectionAlignMode.Right:
-                        p.x = target;
-                        break;
-                    case SelectionAlignMode.Top:
-                    case SelectionAlignMode.Bottom:
-                        p.y = target;
-                        break;
-                }
-
-                AddMoveIfChanged(newPos, scope, p);
-            }
-
-            if (newPos.Count > 0)
-                Context.Do(new MoveElementsCommand(newPos));
-        }
-
-        private static int GetAlignTarget(List<IGraphElementProcessor_Scope> scopes, SelectionAlignMode mode)
-        {
-            var target = mode == SelectionAlignMode.Right || mode == SelectionAlignMode.Bottom ? int.MinValue : int.MaxValue;
-            for (var i = 0; i < scopes.Count; i++)
-            {
-                var p = scopes[i].Position;
-                switch (mode)
-                {
-                    case SelectionAlignMode.Left:
-                        if (p.x < target) target = p.x;
-                        break;
-                    case SelectionAlignMode.Right:
-                        if (p.x > target) target = p.x;
-                        break;
-                    case SelectionAlignMode.Top:
-                        if (p.y < target) target = p.y;
-                        break;
-                    case SelectionAlignMode.Bottom:
-                        if (p.y > target) target = p.y;
-                        break;
-                }
-            }
-
-            return target;
-        }
-
-        private bool TryGetSelectedScopes(out List<IGraphElementProcessor_Scope> scopes)
-        {
-            scopes = new List<IGraphElementProcessor_Scope>(selection.Count);
-            foreach (var item in selection)
-            {
-                if (item is IGraphElementView ge && ge.V is IGraphElementProcessor_Scope scope)
-                    scopes.Add(scope);
-            }
-
-            return scopes.Count > 0;
-        }
-
-        private static void AddMoveIfChanged(Dictionary<IGraphElementProcessor_Scope, Rect> dict, IGraphElementProcessor_Scope scope, InternalVector2Int newPosition)
-        {
-            newPosition = SnapPositionForLayout(newPosition);
-            if (scope.Position == newPosition)
-                return;
-
-            if (scope is StickyNoteProcessor note)
-            {
-                dict[scope] = new Rect(newPosition.ToVector2(), note.Size.ToVector2());
-                return;
-            }
-
-            dict[scope] = new Rect(newPosition.ToVector2(), Vector2.zero);
-        }
-
-        private static InternalVector2Int SnapPositionForLayout(InternalVector2Int position)
-        {
-            if (!GraphProcessorEditorSettings.GridSnapActive.Value)
-                return position;
-
-            var snap = GraphProcessorEditorSettings.GridSnapSize.Value;
-            if (snap <= 1)
-                return position;
-
-            var x = Mathf.RoundToInt(position.x / (float)snap) * snap;
-            var y = Mathf.RoundToInt(position.y / (float)snap) * snap;
-            return new InternalVector2Int(x, y);
-        }
+        public void AlignSelectionLeft() => layoutController.Align(true, false);
+        public void AlignSelectionRight() => layoutController.Align(true, true);
+        public void AlignSelectionTop() => layoutController.Align(false, false);
+        public void AlignSelectionBottom() => layoutController.Align(false, true);
+        public void DistributeSelectionHorizontal() => layoutController.Distribute(true);
+        public void DistributeSelectionVertical() => layoutController.Distribute(false);
     }
 }
 #endif

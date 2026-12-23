@@ -21,11 +21,15 @@ using System.Collections.Generic;
 
 namespace Atom.GraphProcessor
 {
-    [ViewModel(typeof(BaseNode))]
+    [ViewModel(typeof(GraphNodeData))]
     public partial class BaseNodeProcessor : ViewModel, IGraphElementProcessor, IGraphElementProcessor_Scope
     {
-        private BaseNode m_Data;
-        private Type m_DataType;
+        protected override void DispatchNotification(System.Action action) => GraphEditSession.Publish(Owner, action);
+
+        public GraphNode Record { get; }
+
+        private readonly GraphNodeData m_Data;
+        private readonly Type m_DataType;
         private string m_Title;
         private string m_Tooltip;
         private InternalColor m_TitleColor;
@@ -40,7 +44,7 @@ namespace Atom.GraphProcessor
         public GraphNodeRegistry.Definition Definition { get; private set; }
         public IBlueprintHeader Header => Definition?.Presentation ?? this as IBlueprintHeader;
 
-        protected BaseNodeProcessor(BaseNode model, GraphNodeRegistry.Definition definition) : this(model)
+        protected BaseNodeProcessor(GraphNode record, GraphNodeRegistry.Definition definition) : this(record)
         {
             ApplyDefinition(definition);
         }
@@ -60,21 +64,33 @@ namespace Atom.GraphProcessor
             BuildPorts(definition);
         }
 
-        public BaseNodeProcessor(BaseNode model)
+        public bool IsReadOnly => Model is MissingGraphNode;
+
+        internal void RequireEditable(BaseGraphProcessor restoring = null)
         {
-            m_Data = model;
-            m_Data.position = model.position == default ? InternalVector2Int.zero : model.position;
-            m_DataType = model.GetType();
+            if (Owner == null) GraphEditSession.RequireRecordAvailable(Record, restoring);
+            else if (GraphEditSession.Find(Owner.Model) == null)
+            {
+                GraphEditSession.RequireOwner(Owner, Record);
+                GraphEditSession.RequireOwner(Owner, Model);
+            }
+            if (IsReadOnly) throw new InvalidOperationException($"节点 #{ID} 身份异常，请恢复脚本或声明并重新加载。");
+        }
+
+        public BaseNodeProcessor(GraphNode record) : this(record, false) { }
+
+        internal BaseNodeProcessor(GraphNode record, bool readOnly)
+        {
+            Record = record ?? throw new ArgumentNullException(nameof(record));
+            m_Data = readOnly || record.data == null ? new MissingGraphNode() : record.data;
+            m_DataType = m_Data.GetType();
             
             m_InPorts = new List<PortProcessor>();
             m_OutPorts = new List<PortProcessor>();
             m_Ports = new Dictionary<string, PortProcessor>();
 
-            var nodeStaticInfo = GraphProcessorUtil.GetNodeStaticInfo(m_DataType);
-            // 无界面宿主可以直接构造未收录到菜单缓存的节点。
-            m_Title = nodeStaticInfo?.Title ?? m_DataType.Name;
-            m_Tooltip = nodeStaticInfo?.Tooltip ?? string.Empty;
-            if (nodeStaticInfo != null && nodeStaticInfo.CustomTitleColor.Active) m_TitleColor = nodeStaticInfo.CustomTitleColor.Value;
+            m_Title = m_DataType.Name;
+            m_Tooltip = string.Empty;
         }
         
         // 注册参数变更后允许节点更新标题等派生显示信息。
@@ -83,6 +99,7 @@ namespace Atom.GraphProcessor
         public virtual void SetParameter(GraphNodeRegistry.Parameter parameter, object value)
         {
             GraphEditSession.RequireWrite(Owner);
+            RequireEditable();
             parameter.Set(Model, value);
             RefreshConditions();
             if (parameter.MemberName != null) OnPropertyChanged(parameter.MemberName);
@@ -93,7 +110,7 @@ namespace Atom.GraphProcessor
         public event Action<PortProcessor> onPortRemoved;
         public event Action<int, int> onIndexChanged;
 
-        public BaseNode Model
+        public GraphNodeData Model
         {
             get { return m_Data; }
         }
@@ -111,17 +128,18 @@ namespace Atom.GraphProcessor
         /// <summary> 唯一标识 </summary>
         public long ID
         {
-            get { return Model.id; }
+            get { return Record.id; }
         }
 
         public virtual InternalVector2Int Position
         {
-            get => Model.position;
+            get => Record.position;
             set
             {
-                if (Model.position == value) return;
+                if (Record.position == value) return;
+                RequireEditable();
                 GraphEditSession.RequireWrite(Owner);
-                SetFieldValue(ref Model.position, value, nameof(BaseNode.position));
+                SetFieldValue(ref Record.position, value, nameof(GraphNode.position));
             }
         }
 
@@ -153,6 +171,8 @@ namespace Atom.GraphProcessor
             get { return m_OutPorts; }
         }
 
+        internal Dictionary<string, PortProcessor>.ValueCollection PortValues => m_Ports.Values;
+
         public IReadOnlyDictionary<string, PortProcessor> Ports
         {
             get { return m_Ports; }
@@ -166,16 +186,29 @@ namespace Atom.GraphProcessor
 
         public int Index
         {
-            get => m_Index;
+            get
+            {
+                // 批量操作结束时才刷新索引缓存，回调内按实际记录位置读取。
+                if (Owner?.InLifecycle == true && ((uint)m_Index >= (uint)Owner.Model.nodes.Count ||
+                    !ReferenceEquals(Owner.Model.nodes[m_Index], Record))) return Owner.Model.nodes.IndexOf(Record);
+                return m_Index;
+            }
             set
             {
+                if (Owner?.InLifecycle == true) throw new InvalidOperationException("生命周期回调中禁止改写节点索引。");
                 if (m_Index == value)
                     return;
 
                 var oldIndex = m_Index;
                 m_Index = value;
-                onIndexChanged?.Invoke(oldIndex, m_Index);
+                if (onIndexChanged != null) NotifyIndexChanged(oldIndex, value);
             }
+        }
+
+        private void NotifyIndexChanged(int oldIndex, int newIndex)
+        {
+            foreach (Action<int, int> callback in onIndexChanged.GetInvocationList())
+                GraphEditSession.Publish(Owner, () => callback(oldIndex, newIndex));
         }
 
         internal void Enable()
@@ -186,12 +219,12 @@ namespace Atom.GraphProcessor
                     port.Trim();
             }
 
-            OnEnabled();
+            using (new BaseGraphProcessor.LifecycleScope(Owner)) OnEnabled();
         }
 
         internal void Disable()
         {
-            OnDisabled();
+            using (new BaseGraphProcessor.LifecycleScope(Owner)) OnDisabled();
         }
 
         #region API
@@ -225,28 +258,44 @@ namespace Atom.GraphProcessor
 
         public void AddPort(PortProcessor port)
         {
-            GraphEditSession.RequireWrite(Owner);
-            m_Ports.Add(port.Name, port);
-            switch (port.Direction)
-            {
-                case BasePort.Direction.Left:
-                case BasePort.Direction.Top:
-                {
-                    m_InPorts.Add(port);
-                    break;
-                }
-                case BasePort.Direction.Right:
-                case BasePort.Direction.Bottom:
-                {
-                    m_OutPorts.Add(port);
-                    break;
-                }
-            }
+            if (port == null) throw new ArgumentNullException(nameof(port));
+            RequireEditable();
+            GraphEditSession.RequireAvailable(port);
+            if (port.Owner != null || port.IsPlaceholder || port.Origin != PortOrigin.Instance)
+                throw new InvalidOperationException("只能添加未挂载的实例端口。");
+            if (Owner != null && (!AllowsInstancePorts || GraphEditSession.Find(Owner.Model) != null))
+                throw new InvalidOperationException("当前节点不允许直接添加端口，实例端口请通过编辑会话添加。");
+            AttachPort(port);
+        }
 
+        internal void AttachPort(PortProcessor port, int index = -1)
+        {
+            GraphEditSession.RequireWrite(Owner);
+            if (IsReadOnly && port.Status != PortStatus.Unresolved) RequireEditable();
+            GraphEditSession.RequireAvailable(port, Owner);
+            if (port.Owner != null || port.Connections.Count != 0 || m_Ports.ContainsKey(port.Name))
+                throw new InvalidOperationException("端口已挂载、仍有关联连线或标识重复。");
+            if (string.IsNullOrWhiteSpace(port.Name) || (uint)port.Direction > (uint)BasePort.Direction.Bottom ||
+                (uint)port.Capacity > (uint)BasePort.Capacity.Multi || index < -1 || index >= 0 && index > Record.ports.Count)
+                throw new ArgumentException("端口标识、方向、容量或插入位置无效。");
+            if (Owner != null && !port.IsPlaceholder && port.Origin == PortOrigin.Instance &&
+                (!AllowsInstancePorts || !port.RegisteredFor(Owner)))
+                throw new InvalidOperationException("当前节点不允许该实例端口，或端口类型未注册。");
+            if (!PortsBound && GetType() != typeof(BaseNodeProcessor) && port.Origin == PortOrigin.Instance && !port.IsPlaceholder)
+                port.MarkManaged();
+            m_Ports.Add(port.Name, port);
+            (port.Direction.IsInput() ? m_InPorts : m_OutPorts).Add(port);
             port.Owner = this;
+            GraphEditSession.TrackPort(port, Owner, true);
+            if (PortsBound && !IsReadOnly)
+            {
+                var item = port.SavedPort ?? GraphPort.Capture(port);
+                if (index < 0) Record.ports.Add(item);
+                else { Record.ports.Insert(index, item); RestorePortOrder(); }
+            }
             port.RefreshCondition();
             if (Owner?.ActiveChanges != null) Owner.ActiveChanges.Full = true;
-            onPortAdded?.Invoke(port);
+            GraphEditSession.Publish(Owner, onPortAdded, port);
         }
 
         public void RemovePort(string portName)
@@ -259,36 +308,34 @@ namespace Atom.GraphProcessor
 
         public void RemovePort(PortProcessor port)
         {
-            GraphEditSession.RequireWrite(Owner);
-            if (port.Owner != this)
-                return;
-            if (Owner != null)
-                Owner.Disconnect(port);
-            m_Ports.Remove(port.Name);
-            switch (port.Direction)
-            {
-                case BasePort.Direction.Left:
-                case BasePort.Direction.Top:
-                {
-                    m_InPorts.Remove(port);
-                    break;
-                }
-                case BasePort.Direction.Right:
-                case BasePort.Direction.Bottom:
-                {
-                    m_OutPorts.Remove(port);
-                    break;
-                }
-            }
-
-            if (Owner?.ActiveChanges != null) Owner.ActiveChanges.Full = true;
-            onPortRemoved?.Invoke(port);
+            RequireEditable();
+            if (port == null || port.Owner != this || GetPort(port.Name) != port) return;
+            if (Owner != null && GraphEditSession.Find(Owner.Model) != null)
+                throw new InvalidOperationException("请通过编辑会话移除端口。");
+            if (port.IsPlaceholder || PortsBound && port.Origin != PortOrigin.Instance)
+                throw new InvalidOperationException("固定端口由声明或处理器管理，动态端口和异常端口请使用对应编辑命令。");
+            DetachPort(port);
         }
 
-        public void SortPort(Func<PortProcessor, PortProcessor, int> comparer)
+        internal void DetachPort(PortProcessor port)
         {
-            m_InPorts.QuickSort(comparer);
-            m_OutPorts.QuickSort(comparer);
+            GraphEditSession.RequireWrite(Owner);
+            RequireEditable();
+            if (port.Owner != this || GetPort(port.Name) != port) throw new InvalidOperationException("端口已失效或不属于当前节点。");
+            if (Owner != null)
+            {
+                foreach (var pending in Owner.QuarantinedConnections)
+                    if (pending.FromPort == port || pending.ToPort == port)
+                        throw new InvalidOperationException("请先修复此端口的异常连线。");
+                Owner.Disconnect(port);
+            }
+            m_Ports.Remove(port.Name);
+            if (PortsBound) Record.ports.RemoveAll(p => p?.id == port.Name);
+            (port.Direction.IsInput() ? m_InPorts : m_OutPorts).Remove(port);
+            GraphEditSession.TrackPort(port, Owner, false);
+            port.Owner = null;
+            if (Owner?.ActiveChanges != null) Owner.ActiveChanges.Full = true;
+            GraphEditSession.Publish(Owner, onPortRemoved, port);
         }
 
         #endregion
@@ -304,15 +351,5 @@ namespace Atom.GraphProcessor
         }
 
         #endregion
-    }
-
-    public class BaseNodeVM<T> : BaseNodeProcessor where T : BaseNode
-    {
-        public T T_Model { get; }
-
-        public BaseNodeVM(BaseNode model) : base(model)
-        {
-            T_Model = model as T;
-        }
     }
 }

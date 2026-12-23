@@ -4,13 +4,6 @@ using System.Linq;
 
 namespace Atom.GraphProcessor
 {
-    [AttributeUsage(AttributeTargets.Class, Inherited = false)]
-    public sealed class NodeKeywordsAttribute : Attribute
-    {
-        public string[] Keywords { get; }
-        public NodeKeywordsAttribute(params string[] keywords) { Keywords = keywords; }
-    }
-
     // 每个图类型自行提供可见条目。端口样本仅用于读取声明与兼容性检查，永不加入实际图。
     public sealed class NodeDescriptor
     {
@@ -28,20 +21,17 @@ namespace Atom.GraphProcessor
         {
             Type = type ?? throw new ArgumentNullException(nameof(type));
             if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException(nameof(path));
-            var info = GraphProcessorUtil.GetNodeStaticInfo(type);
             var display = sample?.Definition?.Presentation;
             var header = sample?.Header;
             Path = path;
             Id = type.Assembly.GetName().Name + "/" + type.FullName + "/" + path;
             int split = path.LastIndexOf('/');
-            Title = display?.Path == path ? display.Title : info?.Path == path ? info.Title : path.Substring(split + 1);
+            Title = display?.Path == path ? display.Title : path.Substring(split + 1);
             Category = display?.Path == path ? display.Category : split >= 0 ? path.Substring(0, split) : header?.Category ?? "其他";
-            Tooltip = display?.Tooltip ?? info?.Tooltip ?? "";
+            Tooltip = display?.Tooltip ?? "";
             Icon = header?.IconName ?? "graph";
             Ports = sample == null ? Array.Empty<PortProcessor>() : sample.Ports.Values.ToArray();
             var terms = new List<string> { Title, path, Category, type.Name, Tooltip };
-            if (Attribute.GetCustomAttribute(type, typeof(NodeKeywordsAttribute)) is NodeKeywordsAttribute extra)
-                terms.AddRange(extra.Keywords);
             if (display != null) terms.AddRange(display.Keywords);
             if (aliases != null) terms.AddRange(aliases);
             foreach (var port in Ports)
@@ -52,9 +42,11 @@ namespace Atom.GraphProcessor
             keywords = terms.Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         }
 
-        public static string PortLabel(PortProcessor port) => port.IsExecution ? "执行" :
-            port.PortType == typeof(float) ? "Float" : port.PortType == typeof(int) ? "Int" :
-            port.PortType == typeof(bool) ? "Bool" : port.PortType == typeof(object) ? "Any" : port.PortType.Name;
+        public static string PortLabel(PortProcessor port) => PortLabel(port, port.Owner?.Owner);
+        public static string PortLabel(PortProcessor port, BaseGraphProcessor graph) => port.IsExecution ? "执行" :
+            PortConverterRegistry.For(graph).Style(port.PortType)?.Name ??
+            (port.PortType == typeof(float) ? "Float" : port.PortType == typeof(int) ? "Int" :
+            port.PortType == typeof(bool) ? "Bool" : port.PortType == typeof(object) ? "Any" : port.PortType.Name);
 
         public IEnumerable<PortProcessor> CompatiblePorts(PortProcessor source)
         {

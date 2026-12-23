@@ -30,7 +30,7 @@ using UnityObject = UnityEngine.Object;
 namespace Atom.GraphProcessor.Editors
 {
     [EditorWindowTitle(title = "Graph Processor")]
-    public abstract class BaseGraphWindow : BaseEditorWindow
+    public abstract class BaseGraphWindow : BaseEditorWindow, IGraphWorkspace, IGraphNavigation
     {
         #region Fields
 
@@ -52,6 +52,7 @@ namespace Atom.GraphProcessor.Editors
         private GraphShortcutController shortcuts;
         private GraphDocumentController document;
         internal GraphDocumentController Document => document ??= new GraphDocumentController(this);
+        internal GraphExtensionHost Extensions { get; private set; }
         internal GraphToolbarController Toolbar { get; private set; }
         internal GraphPanelController Panels { get; private set; }
         internal GraphInspectorController Inspector { get; private set; }
@@ -81,9 +82,6 @@ namespace Atom.GraphProcessor.Editors
 
         public UnityObject UnityGraphAsset => unityGraphAsset;
 
-        [Obsolete("图编辑器已改用工作副本，请通过 GraphView.Context.Session 编辑。")]
-        public SerializedObject UnityGraphAssetSO => null;
-
         public GraphEditDocument EditDocument { get; private set; }
         public BaseGraphProcessor GraphProcessor => graphProcessor;
 
@@ -95,6 +93,7 @@ namespace Atom.GraphProcessor.Editors
 
         protected virtual void OnEnable()
         {
+            EditorApplication.projectChanged += SyncSubGraphs;
             InitRootVisualElement();
             Reload();
 
@@ -103,6 +102,7 @@ namespace Atom.GraphProcessor.Editors
 
         protected virtual void OnDisable()
         {
+            EditorApplication.projectChanged -= SyncSubGraphs;
             EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
             shortcuts?.Dispose();
             Inspector?.Dispose();
@@ -185,15 +185,43 @@ namespace Atom.GraphProcessor.Editors
         private void Mount(GraphEditDocument next, IGraphOwner graphOwner, IGraphAsset graphAsset)
         {
             var graph = next.Graph;
+            var previous = EditDocument;
+            var oldAsset = this.graphAsset;
+            var oldParent = parentWindow;
+            var oldOwner = GraphOwner;
+            try { BeforeLoad(graph, graphOwner, graphAsset); }
+            catch { next.Dispose(); throw; }
+            // 旧视图可以拆掉，旧文档与历史等新窗口装配成功后再释放。
+            EditDocument = null;
             try
             {
-                if (!ReferenceEquals(this.graphAsset, graphAsset)) parentWindow = null;
+                if (!ReferenceEquals(oldAsset, graphAsset)) parentWindow = null;
                 Clear();
-                BeforeLoad(graph, graphOwner, graphAsset);
+                BindDocument(next, graphOwner, graphAsset);
             }
-            catch { next.Dispose(); throw; }
+            catch (Exception failure)
+            {
+                try { if (EditDocument == next) Clear(); }
+                finally { next.Dispose(); }
+                if (previous != null)
+                {
+                    parentWindow = oldParent;
+                    try { BindDocument(previous, oldOwner, oldAsset); }
+                    catch (Exception restore)
+                    {
+                        Clear();
+                        throw new AggregateException("切图和恢复旧窗口均失败。", failure, restore);
+                    }
+                }
+                throw;
+            }
+            previous?.Dispose();
+        }
+
+        private void BindDocument(GraphEditDocument next, IGraphOwner graphOwner, IGraphAsset graphAsset)
+        {
+            var graph = next.Graph;
             EditDocument = next;
-            if (graph.Upgrades.Count != 0 && !next.IsDirty) next.Session.MarkExternalChange();
             this.context = new GraphViewContext(this, EditDocument.Session);
             this.graphProcessor = graph;
             this.unityGraphOwner = graphOwner as UnityObject;
@@ -220,13 +248,44 @@ namespace Atom.GraphProcessor.Editors
 
             GraphProcessorEditorSettings.MiniMapActive.OnValueChanged += OnMiniMapActiveChanged;
             OnMiniMapActiveChanged(GraphProcessorEditorSettings.MiniMapActive.Value);
-            GraphProcessorEditorSettings.GridSnapActive.OnValueChanged += OnGridSnapActiveChanged;
-            OnGridSnapActiveChanged(GraphProcessorEditorSettings.GridSnapActive.Value);
 
             AfterLoad();
             Toolbar.BuildStatusBar();
             Panels.BuildCanvasTools();
+            Extensions = new GraphExtensionHost(this, Panels);
             SetHasUnsavedChanges(EditDocument.IsDirty);
+            SyncSubGraphs();
+        }
+
+        private void SyncSubGraphs()
+        {
+            if (GraphProcessor == null || context == null || context.Session.IsEditing || context.Session.IsApplying ||
+                context.Session.IsNotifying || context.Session.IsDisposed || GraphProcessor.HasUnresolvedIssues) return;
+            foreach (var node in GraphProcessor.Nodes.Values)
+            {
+                if (!(node is SubGraphProcessor call) || !call.Call.Asset) continue;
+                try
+                {
+                    var command = new BindSubGraphCommand(call, call.Call.Asset, GraphAsset);
+                    if (!command.HasChanges) continue;
+                    if (command.DisconnectedCount == 0) context.Do(command);
+                    else ShowNotification(new GUIContent($"{call.Title} 接口已变化，请在检查器确认同步。"));
+                    RefreshInspectorPanel();
+                }
+                catch (Exception e) { ShowNotification(new GUIContent(e.Message)); }
+            }
+        }
+
+        internal void NotifySubGraphSaved()
+        {
+            foreach (var parent in Resources.FindObjectsOfTypeAll<BaseGraphWindow>())
+                if (parent != this && parent.GraphProcessor != null)
+                    foreach (var node in parent.GraphProcessor.Nodes.Values)
+                        if (node is SubGraphProcessor call && call.Call.Asset == UnityGraphAsset)
+                        {
+                            parent.SyncSubGraphs();
+                            break;
+                        }
         }
 
         protected virtual void BuildToolBar() => Toolbar.BuildToolBar();
@@ -262,9 +321,7 @@ namespace Atom.GraphProcessor.Editors
         protected void OnMiniMapActiveChanged(bool newValue)
         {
             graphView.MiniMapActive = newValue;
-            Toolbar.SetMapActive(newValue);
         }
-        protected void OnGridSnapActiveChanged(bool newValue) => Toolbar.SetSnapActive(newValue);
 
         internal void NavigateHistory(bool redo)
         {
@@ -276,6 +333,7 @@ namespace Atom.GraphProcessor.Editors
         }
 
         // 只平移和高亮，目标不存在时保持当前视图。
+        public IGraphNavigation Navigation => this;
         public bool PingNode(long id) => SelectionTools?.PingNode(id) == true;
 
         // 自定义面板和业务窗口复用同一套节点导航交互。
@@ -285,6 +343,14 @@ namespace Atom.GraphProcessor.Editors
             SelectionTools.BindNodeLink(button, () => id, missingMessage);
             return button;
         }
+        public void PreviewImport(string formatId, string text)
+        {
+            if (Preview == null) throw new InvalidOperationException("请先打开图文档。");
+            Preview.ClosePreview();
+            var plan = GraphExchangeFormats.PlanImport(GraphProcessor, formatId, text);
+            Preview.PreviewBatch("导入 " + formatId, plan);
+        }
+
         internal void RequestInspectorRefresh(BaseGraphView source) => Inspector?.RequestInspectorRefresh(source);
         internal void RefreshInspectorPanel() => Inspector?.RefreshPanel();
         internal void AddEditActions(ContextualMenuPopulateEvent evt) => Preview?.AddEditActions(evt);
@@ -319,7 +385,8 @@ namespace Atom.GraphProcessor.Editors
         {
 
             GraphProcessorEditorSettings.MiniMapActive.OnValueChanged -= OnMiniMapActiveChanged;
-            GraphProcessorEditorSettings.GridSnapActive.OnValueChanged -= OnGridSnapActiveChanged;
+            Extensions?.Dispose();
+            Extensions = null;
             Preview?.Dispose();
             Inspector?.Dispose();
             Library?.Dispose();
@@ -400,10 +467,10 @@ namespace Atom.GraphProcessor.Editors
         }
 
         // 直接加载Graph对象
-        public void LoadFromGraph(BaseGraph graph)
+        public void LoadFromGraph(Graph graph)
         {
             if (FocusExisting(null, graph) != null) return;
-            Load(ViewModelFactory.ProduceViewModel(graph) as BaseGraphProcessor, null, null);
+            Load(graph.CreateProcessor(), null, null);
         }
 
         public void SetHasUnsavedChanges(bool value)
@@ -489,7 +556,7 @@ namespace Atom.GraphProcessor.Editors
             (owner as IGraphAssetOwner)?.GraphAsset ?? owner as IGraphAsset;
 
         // 资产按 Unity 对象识别，内存图按模型实例识别。检查必须早于克隆、切图提示和窗口分配。
-        private static BaseGraphWindow FocusExisting(IGraphAsset asset, BaseGraph model, BaseGraphWindow except = null)
+        private static BaseGraphWindow FocusExisting(IGraphAsset asset, Graph model, BaseGraphWindow except = null)
         {
             foreach (var open in Resources.FindObjectsOfTypeAll<BaseGraphWindow>())
             {
@@ -542,11 +609,11 @@ namespace Atom.GraphProcessor.Editors
         }
 
         /// <summary> 打开Graph </summary>
-        public static BaseGraphWindow Open(BaseGraph graph)
+        public static BaseGraphWindow Open(Graph graph)
         {
             var existing = FocusExisting(null, graph);
             if (existing != null) return existing;
-            var window = GetGraphWindow(graph.GetType());
+            var window = GetGraphWindow(graph.data.GetType());
             window.LoadFromGraph(graph);
             return window;
         }

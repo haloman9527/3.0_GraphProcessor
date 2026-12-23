@@ -46,17 +46,17 @@
     display: none;
 }
 
-#node-border > #contents > #top > #input {
+#node-border > #contents > #top > #input, #node-border > #contents > #top > #output {
     align-self: flex-start;
-    margin-right: 5px;
+    flex-shrink: 0;
+    padding: 0;
+    margin: 0;
     background-color: transparent;
 }
 
-#node-border > #contents > #top > #output {
-    align-self: flex-start;
-    margin-left: 5px;
-    background-color: transparent;
-}
+#node-border > #contents > #top > #input { flex-grow: 0; align-items: flex-start; }
+#node-border > #contents > #top > #input.gp-paired { margin-right: 12px; }
+#node-border > #contents > #top > #output { flex-grow: 1; align-items: flex-end; }
 
 #node-border > #contents > #controls {
     padding-top: 1px;
@@ -80,8 +80,7 @@
 .gp-node #node-border, .gp-node #contents, .gp-node #top, .gp-node #input, .gp-node #output,
 .gp-node #title { overflow: visible; }
 .gp-node #contents { background-color: transparent; padding: 6px 0; }
-.gp-node #top, .gp-node #input, .gp-node #output { margin: 0; padding: 0; }
-.gp-node #output { align-items: flex-end; }
+.gp-node #top { margin: 0; padding: 0; }
 .gp-node #divider.vertical { display: none; }
 .gp-node #title-label { padding-left: 10px; }
 .gp-node .gp-category { color: #dce2ee; font-size: 11px; margin-right: 11px; -unity-text-align: middle-right; }
@@ -95,18 +94,15 @@
     background-color: rgba(255, 207, 86, 0.18);
 }
 
-.bp-card { padding: 0; margin: 0; width: 225px; min-width: 225px; max-width: 225px; border-width: 0; }
-.bp-card #node-border { width: 225px; margin: 0; padding: 0; border-width: 0; border-radius: 9px; background-color: #2b3037; }
+.bp-card { padding: 0; margin: 0; min-width: 196px; border-width: 0; }
+.bp-card #node-border { min-width: 196px; margin: 0; padding: 0; border-width: 0; border-radius: 9px; background-color: #2b3037; }
 .bp-card #node-border > #title { height: 41px; margin: 0; padding: 0; border-radius: 9px 9px 0 0; overflow: hidden; }
 .bp-card #node-border > #title > #title-label { font-size: 14px; color: white; padding: 0 0 0 9px; }
 .bp-card #node-border > #title > #title-icon { margin-left: 12px; }
 .bp-card #node-border > #contents { padding: 7px 0 10px 0; margin: 0; }
-.bp-card #node-border > #contents > #top { padding: 0; margin: 0; }
-.bp-card #node-border > #contents > #top > #input, .bp-card #node-border > #contents > #top > #output { padding: 0; margin: 0; flex-shrink: 0; flex-grow: 0; }
-.bp-card #node-border > #contents > #top > #output { position: absolute; right: 0; top: 0; }
 .bp-card #divider { display: none; }
 .bp-card #node-border > #contents > #controls { padding: 0; }
-.bp-flow-line { position: absolute; top: 84px; left: 0; right: 0; height: 1px; background-color: rgba(255,255,255,0.05); }
+.bp-flow-line { position: absolute; left: 0; right: 0; height: 1px; background-color: rgba(255,255,255,0.05); }
 .bp-curve { height: 54px; background-color: #161b20; border-width: 1px; border-color: #41474f; border-radius: 4px; margin: 7px 15px; }
 
 .bp-card #selection-border { display: none; }
@@ -118,16 +114,4 @@
 .bp-card:checked .bp-halo { left: -5px; top: -5px; bottom: -5px; right: -5px; border-radius: 14px; background-color: rgba(241,163,61,0.08); }
 
 .bp-card .gp-category { margin-right: 12px; color: #dce0e6; }
-.bp-card .bp-body { position: absolute; left: 0; right: 0; top: 41px; bottom: 0; overflow: hidden; border-radius: 0 0 9px 9px; }
-.gp-value-node #node-border > #title { height: 41px; }
-.gp-value-node #node-border > #contents { padding: 7px 0 10px 0; }
-.gp-value-node #node-border > #contents > #top > #input, .gp-value-node #node-border > #contents > #top > #output { margin: 0; padding: 0; flex-shrink: 0; }
-.gp-value-node #node-border > #contents > #top > #output { align-items: flex-end; }
-.gp-value-node #node-border > #contents > #top > #input { align-items: flex-start; }
-.bp-card.gp-value-node { min-width: 196px; width: auto; max-width: none; }
-.bp-card.gp-value-node #node-border { min-width: 196px; width: auto; }
-.bp-card.gp-dynamic-ports { min-width: 225px; width: auto; max-width: none; }
-.bp-card.gp-dynamic-ports #node-border { min-width: 225px; width: auto; }
-.bp-card.gp-dynamic-ports #node-border > #contents > #top > #input { margin-right: 12px; align-items: flex-start; }
-.bp-card.gp-dynamic-ports #node-border > #contents > #top > #output,
-.bp-card.gp-value-node #node-border > #contents > #top > #output { position: relative; flex-grow: 1; align-items: flex-end; }
+.bp-card .bp-body { position: absolute; left: 0; right: 0; top: 0; bottom: 0; overflow: hidden; border-radius: 0 0 9px 9px; }

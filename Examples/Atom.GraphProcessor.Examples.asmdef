@@ -1,0 +1,11 @@
+{
+    "name": "Atom.GraphProcessor.Examples",
+    "references": [
+        "Atom.Lib",
+        "Atom.GraphProcessor",
+        "Atom.GraphProcessor.Unity",
+        "Atom.GraphProcessor.Dataflow"
+    ],
+    "includePlatforms": [],
+    "autoReferenced": true
+}

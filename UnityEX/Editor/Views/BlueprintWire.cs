@@ -11,7 +11,7 @@ namespace Atom.GraphProcessor.Editors
     {
         private readonly Edge edge;
         private readonly System.Action<MeshGenerationContext> drawStandard;
-        private bool UseCurve => (edge?.output ?? edge?.input) is BasePortView port && (port.ViewModel is BlueprintPort || port.ViewModel?.Owner?.Header != null || port.ViewModel != null && port.ViewModel.ValueMode != PortValueMode.None) &&
+        private bool UseCurve => edge?.ClassListContains("gp-quarantined") == true || (edge?.output ?? edge?.input) is BasePortView port && (port.ViewModel is BlueprintPort || port.ViewModel?.Owner?.Header != null || port.ViewModel != null && port.ViewModel.ValueMode != PortValueMode.None) &&
             (edge.input == null || edge.output == null || edge.input.node != edge.output.node);
 
         public BlueprintWire(Edge owner) : base(owner)
@@ -39,7 +39,29 @@ namespace Atom.GraphProcessor.Editors
         private void DrawWire(MeshGenerationContext context)
         {
             if (edgeWidth <= 0 || from == to) return;
-            if (!UseCurve) { drawStandard?.Invoke(context); return; }
+            if (edge.ClassListContains("gp-quarantined"))
+            {
+                var dashed = context.painter2D;
+                dashed.strokeColor = new Color(1f, .36f, .32f);
+                dashed.lineWidth = 2.4f;
+                dashed.lineCap = LineCap.Round;
+                var a = Local(0); var b = Local(1); var c = Local(2); var d = Local(3);
+                int count = Mathf.Clamp(Mathf.CeilToInt(((a-b).magnitude + (b-c).magnitude + (c-d).magnitude) / 14), 4, 180);
+                Vector2 Point(float t)
+                {
+                    var u = 1 - t;
+                    return u*u*u*a + 3*u*u*t*b + 3*u*t*t*c + t*t*t*d;
+                }
+                dashed.BeginPath();
+                for (int i = 0; i < count; i++)
+                {
+                    dashed.MoveTo(Point((float)i / count));
+                    dashed.LineTo(Point((i + .56f) / count));
+                }
+                dashed.Stroke();
+                return;
+            }
+            if (!UseCurve) { drawStandard?.Invoke(context); DrawConversion(context.painter2D); return; }
             bool flow = (edge?.output ?? edge?.input)?.ClassListContains("gp-exec") == true;
             var pen = context.painter2D;
             pen.strokeColor = edge.output == null ? inputColor : outputColor;
@@ -48,6 +70,24 @@ namespace Atom.GraphProcessor.Editors
             pen.BeginPath();
             pen.MoveTo(Local(0));
             pen.BezierCurveTo(Local(1), Local(2), Local(3));
+            pen.Stroke();
+            DrawConversion(pen);
+        }
+
+        private void DrawConversion(Painter2D pen)
+        {
+            if (!edge.ClassListContains("gp-converted")) return;
+            var center = (Local(0) + 3 * Local(1) + 3 * Local(2) + Local(3)) / 8;
+            pen.fillColor = new Color(.13f, .16f, .2f);
+            pen.strokeColor = new Color(1, .78f, .39f);
+            pen.lineWidth = 1.5f;
+            pen.BeginPath();
+            pen.MoveTo(center + Vector2.up * 6);
+            pen.LineTo(center + Vector2.right * 6);
+            pen.LineTo(center + Vector2.down * 6);
+            pen.LineTo(center + Vector2.left * 6);
+            pen.ClosePath();
+            pen.Fill();
             pen.Stroke();
         }
 

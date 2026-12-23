@@ -6,11 +6,11 @@ using System.Runtime.Serialization;
 
 namespace Atom.GraphProcessor
 {
-    public static partial class GraphRuntimeUtil
+    public static class GraphRuntimeUtil
     {
-        public static BaseGraph Clone(this BaseGraph graph)
+        public static Graph Clone(this Graph graph)
         {
-            return graph == null ? null : (BaseGraph)CloneObject(graph, new Dictionary<object, object>(ReferenceEqualityComparer.Instance));
+            return graph == null ? null : (Graph)CloneObject(graph, new Dictionary<object, object>(ReferenceEqualityComparer.Instance));
         }
 
         internal static object CloneValue(object value) => value == null || IsImmutable(value.GetType())
@@ -219,7 +219,7 @@ namespace Atom.GraphProcessor
             return result.ToArray();
         }
 
-        private sealed class ReferenceEqualityComparer : IEqualityComparer<object>
+        internal sealed class ReferenceEqualityComparer : IEqualityComparer<object>
         {
             public static readonly ReferenceEqualityComparer Instance = new ReferenceEqualityComparer();
 

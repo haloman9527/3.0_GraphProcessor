@@ -32,16 +32,12 @@ namespace Atom.GraphProcessor.Editors
         }
         private void Restore(string json)
         {
-            var id = node.ID;
-            var position = node.Position;
             EditorJsonUtility.FromJsonOverwrite(json, node.Model);
-            node.Model.id = id;
-            node.Model.position = position;
             Notify();
         }
         private void Notify()
         {
-            var entry = (node.Owner as IGraphProfile)?.Registry.Find(node.ModelType);
+            var entry = node.Definition;
             if (entry != null) foreach (var parameter in entry.Parameters.Values) node.OnParameterChanged(parameter.Name);
             else node.OnParameterChanged(string.Empty);
         }

@@ -42,7 +42,7 @@ namespace Atom.GraphProcessor
                         foreach (var key in e.ids)
                         {
                             var node = graph.Nodes[GraphTransaction.ParseId(key)];
-                            var field = registry?.Find(node.ModelType)?.Find(e.parameter);
+                            var field = (node.Definition ?? registry?.Find(node.ModelType))?.Find(e.parameter);
                             if (field == null) { report.Error("UnknownParameter", $"参数 {e.parameter} 不可写。", key); return true; }
                             if (common != null && field.ValueType != common) { report.Error("ParameterTypeMismatch", $"参数 {e.parameter} 类型不一致。", key); return true; }
                             common = field.ValueType;
@@ -71,7 +71,7 @@ namespace Atom.GraphProcessor
             var target = GraphTransaction.ParseId(e.to);
             var old = graph.Connections.FirstOrDefault(c => c.FromNodeID == source && c.ToNodeID == target && c.FromPortName == e.fromPort && c.ToPortName == e.toPort);
             if (old == null) { report.Error("MissingConnection", "原连线不存在。", e.to, e.toPort); return null; }
-            if (old.Model.GetType() != typeof(BaseConnection)) throw new ArgumentException("自定义连线需要业务层指定拆分规则。");
+            if (old.Model.data != null) throw new ArgumentException("自定义连线需要业务层指定拆分规则。");
             var index = graph.ConnectionIndex(old);
             var raw = graph.Model.connections.IndexOf(old.Model);
             var fromIndex = old.FromPort.m_Connections.IndexOf(old);
@@ -98,7 +98,7 @@ namespace Atom.GraphProcessor
             if (entry == null) { report.Error("UnknownNode", "目标类型未注册。", e.id); return; }
             if (registry.Find(old.ModelType) == null) { report.Error("UnknownNode", "原节点未注册。", e.id); return; }
             if (entry.ModelType == old.ModelType) throw new ArgumentException("请选择不同的节点类型。");
-            var plan = GraphReplacementService.Analyze(old, registry, e.type, e.replacementPorts, e.replacementParameters);
+            var plan = GraphReplacementService.Analyze(old, e.type, e.replacementPorts, e.replacementParameters);
             if (plan.KeptLinks != plan.LinkCount && !e.confirmLoss)
             { report.Error("MissingPort", "部分连线无法自动映射，请先确认映射。", e.id, plan.Ports.First(p => p.Value == null).Key); return; }
             if (plan.HasLoss && e.replacementParameters != null && !e.confirmLoss)

@@ -66,10 +66,10 @@ namespace Atom.GraphProcessor
                     if (!string.IsNullOrEmpty(message))
                         Debug.LogWarning(message, this);
 
-                    graph = ViewModelFactory.ProduceViewModel(graphData) as TGraph;
+                    graph = graphData.CreateProcessor() as TGraph;
                     if (graph == null)
                     {
-                        Debug.LogError($"No graph processor is registered for graph type {graphData.GetType().Name}.", this);
+                        Debug.LogError($"No graph processor is registered for graph type {graphData.data?.GetType().Name ?? "<missing>"}.", this);
                         return null;
                     }
                 }

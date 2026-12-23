@@ -11,245 +11,305 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 2ed98b335395fee418448245d6850db9, type: 3}
   m_Name: New Sample Graph Asset
-  m_EditorClassIdentifier: 
+  m_EditorClassIdentifier:
   data:
-    zoom: 1.15
+    zoom: 0.65751624
     pan:
-      x: -318
-      y: 435
+      x: -70
+      y: 213
+    data:
+      rid: 1
     nodes:
-    - rid: 4580484577923433306
-    - rid: 4580484577923433307
-    - rid: 4580484577923433308
-    - rid: 4580484577923433309
-    - rid: 4580484577923433310
-    - rid: 4580484577923433311
-    - rid: 4580484577923433312
-    - rid: 4580484577923433313
-    - rid: 4580484577923433314
-    identities:
-    - id: 2
+    - data:
+        rid: 4580484582054560042
+      id: 2
       position:
         x: 448
         y: 128
-      key: FloatNode
-      version: 1
-    - id: 3
+      typeKey: FloatNode
+      schemaVersion: 1
+      title: "Float"
+      ports:
+      - id: "Flow-Out"
+        displayName: "Value"
+        description: "左右拖动调值，Shift 加速，Esc 取消"
+        typeKey: "System.Single"
+        direction: 1
+        capacity: 1
+        kind: 0
+        origin: 0
+    - data:
+        rid: 4580484582054560043
+      id: 3
       position:
         x: 720
         y: -32
-      key: AddNode
-      version: 1
-    - id: 4
+      typeKey: AddNode
+      schemaVersion: 1
+      title: "Add"
+      ports:
+      - id: "InputA"
+        displayName: "A"
+        description: "第一个加数，接线后使用上游值"
+        typeKey: "System.Single"
+        direction: 0
+        capacity: 0
+        kind: 0
+        origin: 0
+      - id: "InputB"
+        displayName: "B"
+        description: "第二个加数，接线后使用上游值"
+        typeKey: "System.Single"
+        direction: 0
+        capacity: 0
+        kind: 0
+        origin: 0
+      - id: "Flow-Out"
+        displayName: "Result"
+        description: ""
+        typeKey: "System.Single"
+        direction: 1
+        capacity: 1
+        kind: 0
+        origin: 0
+    - data:
+        rid: 4580484582054560044
+      id: 923057205740044288
       position:
-        x: 1104
-        y: -176
-      key: LogNode
-      version: 1
-    - id: 1
+        x: 1088
+        y: -48
+      typeKey: Atom.GraphProcessor.GraphVariableNode
+      schemaVersion: 1
+      title: "Set 这是啥呀这是"
+      ports:
+      - id: "Value"
+        displayName: "Value"
+        description: ""
+        typeKey: "System.Single"
+        direction: 0
+        capacity: 0
+        kind: 0
+        origin: 3
+    - data:
+        rid: 4580484582054560045
+      id: 923102836793802752
       position:
-        x: 448
-        y: -160
-      key: FloatNode
-      version: 1
-    - id: 827839580081225728
+        x: 432
+        y: -112
+      typeKey: Atom.GraphProcessor.GraphVariableNode
+      schemaVersion: 1
+      title: "Get 新变量"
+      ports:
+      - id: "Value"
+        displayName: "Value"
+        description: ""
+        typeKey: "System.Single"
+        direction: 1
+        capacity: 1
+        kind: 0
+        origin: 3
+    - data:
+        rid: 4580484582054560046
+      id: 923162957649543168
       position:
-        x: 1072
-        y: 144
-      key: LogNode
-      version: 1
-    - id: 922788872985772032
+        x: 464
+        y: 288
+      typeKey: RandomSampleNode
+      schemaVersion: 2
+      title: "随机数"
+      ports:
+      - id: "Min"
+        displayName: "最小值"
+        description: "范围下限，默认 0"
+        typeKey: "System.Single"
+        direction: 0
+        capacity: 0
+        kind: 0
+        origin: 0
+      - id: "Max"
+        displayName: "最大值"
+        description: "范围上限，默认 1。上下限相等时直接返回该值"
+        typeKey: "System.Single"
+        direction: 0
+        capacity: 0
+        kind: 0
+        origin: 0
+      - id: "Seed"
+        displayName: "种子"
+        description: "-1 自动，0 及以上使用独立序列。改变种子会重启序列"
+        typeKey: "System.Int32"
+        direction: 0
+        capacity: 0
+        kind: 0
+        origin: 0
+      - id: "Flow-Out"
+        displayName: "随机值"
+        description: ""
+        typeKey: "System.Single"
+        direction: 1
+        capacity: 1
+        kind: 0
+        origin: 0
+    - data:
+        rid: 4580484582054560047
+      id: 923163028541669376
       position:
-        x: 448
-        y: -32
-      key: 
-      version: 0
-    - id: 922789716921679872
+        x: 912
+        y: 288
+      typeKey: LogNode
+      schemaVersion: 1
+      title: "Log"
+      ports:
+      - id: "Flow-In"
+        displayName: "Flow-In"
+        description: ""
+        typeKey: "System.Object"
+        direction: 0
+        capacity: 0
+        kind: 0
+        origin: 0
+    - data:
+        rid: 4580484582054560048
+      id: 923172205091618816
       position:
-        x: 1024
-        y: -320
-      key: LogNode
-      version: 1
-    - id: 922794759951482880
-      position:
-        x: 704
-        y: -288
-      key: LogNode
-      version: 1
-    - id: 923057205740044288
-      position:
-        x: 1104
-        y: 0
-      key: 
-      version: 0
+        x: 432
+        y: 480
+      typeKey: FloatNode
+      schemaVersion: 1
+      title: "Float"
+      ports:
+      - id: "Flow-Out"
+        displayName: "Value"
+        description: "左右拖动调值，Shift 加速，Esc 取消"
+        typeKey: "System.Single"
+        direction: 1
+        capacity: 1
+        kind: 0
+        origin: 0
     connections:
-    - rid: 4580484577923433315
-    - rid: 4580484577923433316
-    - rid: 4580484577923433317
-    - rid: 4580484577923433318
-    - rid: 4580484577923433319
-    - rid: 4580484577923433320
+    - data:
+        rid: -2
+      typeKey: ""
+      schemaVersion: 0
+      id: 1
+      fromNode: 2
+      fromPort: Flow-Out
+      toNode: 3
+      toPort: InputB
+    - data:
+        rid: -2
+      typeKey: ""
+      schemaVersion: 0
+      id: 2
+      fromNode: 3
+      fromPort: Flow-Out
+      toNode: 923057205740044288
+      toPort: Value
+    - data:
+        rid: -2
+      typeKey: ""
+      schemaVersion: 0
+      id: 3
+      fromNode: 923102836793802752
+      fromPort: Value
+      toNode: 3
+      toPort: InputA
+    - data:
+        rid: -2
+      typeKey: ""
+      schemaVersion: 0
+      id: 4
+      fromNode: 923162957649543168
+      fromPort: Flow-Out
+      toNode: 923163028541669376
+      toPort: Flow-In
     variables:
     - id: dd47fa273d634dbe89ffe6b03afdbf11
       name: "\u8FD9\u662F\u5565\u5440\u8FD9\u662F"
-      description: 
-      category: 
+      description:
+      category:
       readOnly: 0
       exposed: 0
-      scope: 0
+      scope: 2
       kind: 0
-      x: 100
+      x: 100.55
       y: 0
       z: 0
       w: 1
       integer: 0
       boolean: 0
-      text: 
+      text:
+    - id: ba3f109996d14be8ae3b07470d7baa53
+      name: "\u65B0\u53D8\u91CF"
+      description:
+      category:
+      readOnly: 0
+      exposed: 0
+      scope: 1
+      kind: 0
+      x: 0
+      y: 0
+      z: 0
+      w: 1
+      integer: 0
+      boolean: 0
+      text:
+    - id: 37ea8178b68d414eba6a7d2c8f7bd0f7
+      name: "\u65B0\u53D8\u91CF2"
+      description:
+      category:
+      readOnly: 0
+      exposed: 0
+      scope: 0
+      kind: 1
+      x: 0
+      y: 0
+      z: 0
+      w: 1
+      integer: 2
+      boolean: 0
+      text:
     groups: []
     notes: []
-    placemats: []
   references:
     version: 2
     RefIds:
-    - rid: 4580484577923433306
-      type: {class: FloatNode, ns: , asm: Atom.GraphProcessor}
+    - rid: -2
+      type: {class: , ns: , asm: }
+    - rid: 1
+      type: {class: SampleGraph, ns: , asm: Atom.GraphProcessor.Examples}
+      data: {}
+    - rid: 4580484582054560042
+      type: {class: FloatNode, ns: , asm: Atom.GraphProcessor.Examples}
       data:
-        id: 2
-        position:
-          x: 448
-          y: 128
-        typeKey: FloatNode
-        schemaVersion: 1
-        pins: []
         num: 133.75
-    - rid: 4580484577923433307
-      type: {class: AddNode, ns: , asm: Atom.GraphProcessor}
+    - rid: 4580484582054560043
+      type: {class: AddNode, ns: , asm: Atom.GraphProcessor.Examples}
       data:
-        id: 3
-        position:
-          x: 720
-          y: -32
-        typeKey: AddNode
-        schemaVersion: 1
-        pins: []
         inputA: 3.3
         inputB: 0
-    - rid: 4580484577923433308
-      type: {class: LogNode, ns: , asm: Atom.GraphProcessor}
-      data:
-        id: 4
-        position:
-          x: 1104
-          y: -176
-        typeKey: LogNode
-        schemaVersion: 1
-        pins: []
-    - rid: 4580484577923433309
-      type: {class: FloatNode, ns: , asm: Atom.GraphProcessor}
-      data:
-        id: 1
-        position:
-          x: 448
-          y: -160
-        typeKey: FloatNode
-        schemaVersion: 1
-        pins: []
-        num: 123157.95
-    - rid: 4580484577923433310
-      type: {class: LogNode, ns: , asm: Atom.GraphProcessor}
-      data:
-        id: 827839580081225728
-        position:
-          x: 1072
-          y: 144
-        typeKey: LogNode
-        schemaVersion: 1
-        pins: []
-    - rid: 4580484577923433311
+    - rid: 4580484582054560044
       type: {class: GraphVariableNode, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
       data:
-        id: 922788872985772032
-        position:
-          x: 448
-          y: -32
-        typeKey: 
-        schemaVersion: 0
-        pins: []
-        variableId: dd47fa273d634dbe89ffe6b03afdbf11
-        write: 0
-        kind: 0
-    - rid: 4580484577923433312
-      type: {class: LogNode, ns: , asm: Atom.GraphProcessor}
-      data:
-        id: 922789716921679872
-        position:
-          x: 1024
-          y: -320
-        typeKey: LogNode
-        schemaVersion: 1
-        pins: []
-    - rid: 4580484577923433313
-      type: {class: LogNode, ns: , asm: Atom.GraphProcessor}
-      data:
-        id: 922794759951482880
-        position:
-          x: 704
-          y: -288
-        typeKey: LogNode
-        schemaVersion: 1
-        pins: []
-    - rid: 4580484577923433314
-      type: {class: GraphVariableNode, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
-      data:
-        id: 923057205740044288
-        position:
-          x: 1104
-          y: 0
-        typeKey: 
-        schemaVersion: 0
-        pins: []
         variableId: dd47fa273d634dbe89ffe6b03afdbf11
         write: 1
         kind: 0
-    - rid: 4580484577923433315
-      type: {class: BaseConnection, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
+    - rid: 4580484582054560045
+      type: {class: GraphVariableNode, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
       data:
-        fromNode: 3
-        fromPort: Flow-Out
-        toNode: 4
-        toPort: Flow-In
-    - rid: 4580484577923433316
-      type: {class: BaseConnection, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
+        variableId: ba3f109996d14be8ae3b07470d7baa53
+        write: 0
+        kind: 0
+    - rid: 4580484582054560046
+      type: {class: RandomSampleNode, ns: , asm: Atom.GraphProcessor.Examples}
       data:
-        fromNode: 2
-        fromPort: Flow-Out
-        toNode: 3
-        toPort: InputB
-    - rid: 4580484577923433317
-      type: {class: BaseConnection, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
+        min: 0
+        max: 10
+        seed: -1
+    - rid: 4580484582054560047
+      type: {class: LogNode, ns: , asm: Atom.GraphProcessor.Examples}
+      data: {}
+    - rid: 4580484582054560048
+      type: {class: FloatNode, ns: , asm: Atom.GraphProcessor.Examples}
       data:
-        fromNode: 3
-        fromPort: Flow-Out
-        toNode: 827839580081225728
-        toPort: Flow-In
-    - rid: 4580484577923433318
-      type: {class: BaseConnection, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
-      data:
-        fromNode: 922788872985772032
-        fromPort: Value
-        toNode: 3
-        toPort: InputA
-    - rid: 4580484577923433319
-      type: {class: BaseConnection, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
-      data:
-        fromNode: 1
-        fromPort: Flow-Out
-        toNode: 922789716921679872
-        toPort: Flow-In
-    - rid: 4580484577923433320
-      type: {class: BaseConnection, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
-      data:
-        fromNode: 3
-        fromPort: Flow-Out
-        toNode: 923057205740044288
-        toPort: Value
+        num: 0

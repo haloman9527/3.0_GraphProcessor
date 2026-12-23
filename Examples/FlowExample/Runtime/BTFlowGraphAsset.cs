@@ -9,36 +9,34 @@ using UnityEngine;
 public class BTFlowGraphAsset : ScriptableObject, IGraphAsset
 {
     [SerializeField] 
-    private FlowGraph data;
+    private Graph data = new Graph(new FlowGraph());
 
     public Type GraphType => typeof(FlowGraph);
 
-    public void SaveGraph(BaseGraph graph) => this.data = (FlowGraph)graph;
+    public void SaveGraph(Graph graph) => this.data = graph;
 
-    public BaseGraph LoadGraph() => data;
+    public Graph LoadGraph() => data;
 
     [Button]
     public void Reset()
     {
-        SaveGraph(new FlowGraph());
+        SaveGraph(new Graph(new FlowGraph()));
     }
 }
 
 [Serializable]
-public class FlowGraph : BaseGraph
+public class FlowGraph : GraphData
 {
     public long startNodeID;
 }
 
 [ViewModel(typeof(FlowGraph))]
-public class FlowGraphProcessor : BaseGraphProcessor, IGraphProfile
+public class FlowGraphProcessor : BaseGraphProcessor
 {
-    internal static GraphNodeRegistry Definitions { get; } = new GraphNodeRegistry()
+    public static GraphNodeRegistry Definitions { get; } = new GraphNodeRegistry("flow")
         .Register<BTStartNodeDefinition>()
         .Register<BTMotionNodeDefinition>();
-    public GraphNodeRegistry Registry => Definitions;
-    public string Kind => "flow";
-    public GraphReport Validate(bool includeTopology) => GraphWorkflow.Inspect(this, includeTopology);
+    public override GraphNodeRegistry NodeDefinitions => Definitions;
 
     private BTStartNodeProcessor StartNode { get; }
     private readonly List<BTBaseNodeProcessor> m_Pending = new List<BTBaseNodeProcessor>();
@@ -48,7 +46,7 @@ public class FlowGraphProcessor : BaseGraphProcessor, IGraphProfile
     public int StepBudget { get; set; } = 1024;
     public event Action<string> BudgetExceeded;
 
-    // 每步把新增分支逆序压栈，保持旧图深度优先顺序。总量预算同时限制环与扇出。
+    // 每步把新增分支逆序压栈，按连线顺序深度优先执行。总量预算同时限制环与扇出。
     internal void Dispatch(PortProcessor output)
     {
         if (m_Dispatching)
@@ -100,17 +98,18 @@ public class FlowGraphProcessor : BaseGraphProcessor, IGraphProfile
         }
     }
 
-    public FlowGraphProcessor(FlowGraph model) : base(model)
+    public FlowGraphProcessor(Graph model) : base(model)
     {
-        if (Nodes.TryGetValue(model.startNodeID, out var _node) && _node is BTStartNodeProcessor)
+        var flow = (FlowGraph)model.data;
+        if (Nodes.TryGetValue(flow.startNodeID, out var _node) && _node is BTStartNodeProcessor)
         {
             StartNode = _node as BTStartNodeProcessor;
         }
 
         if (StartNode == null)
         {
-            StartNode = AddNode(new BTStartNode() { position = new InternalVector2Int(100, 100) }) as BTStartNodeProcessor;
-            model.startNodeID = StartNode.ID;
+            StartNode = AddNode<BTStartNode>(new InternalVector2Int(100, 100)) as BTStartNodeProcessor;
+            flow.startNodeID = StartNode.ID;
         }
     }
 }

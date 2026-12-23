@@ -22,7 +22,7 @@ public sealed class BTStartNodeDefinition : NodeDefinition<BTStartNode>
 [ViewModel(typeof(BTStartNode))]
 public class BTStartNodeProcessor : BTBaseNodeProcessor
 {
-    public BTStartNodeProcessor(BTStartNode model) : base(model)
+    public BTStartNodeProcessor(GraphNode record) : base(record)
     {
     }
 

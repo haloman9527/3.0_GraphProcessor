@@ -40,17 +40,17 @@ namespace Atom.GraphProcessor
 
         #endregion
 
-        public string name;
-        public Direction direction;
-        public Capacity capacity;
-        public Type portType;
+        public readonly string name;
+        public readonly Direction direction;
+        public readonly Capacity capacity;
+        public readonly Type portType;
 
         public BasePort(string name, BasePort.Direction direction, BasePort.Capacity capacity, Type type = null)
         {
             this.name = name;
             this.direction = direction;
             this.capacity = capacity;
-            this.portType = type;
+            portType = type;
         }
     }
 

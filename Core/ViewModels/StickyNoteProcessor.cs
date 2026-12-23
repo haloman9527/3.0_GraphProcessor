@@ -5,6 +5,8 @@ namespace Atom.GraphProcessor
     [ViewModel(typeof(StickyNote))]
     public sealed class StickyNoteProcessor : ViewModel, IGraphElementProcessor, IGraphElementProcessor_Scope
     {
+        protected override void DispatchNotification(System.Action action) => GraphEditSession.Publish(Owner, action);
+
         private StickyNote m_Model;
         private Type m_ModelType;
         public BaseGraphProcessor Owner { get; internal set; }
@@ -39,25 +41,25 @@ namespace Atom.GraphProcessor
         public InternalVector2Int Position
         {
             get => Model.position;
-            set => SetFieldValue(ref Model.position, value, nameof(StickyNote.position));
+            set { GraphEditSession.CheckElement(Owner, Model); SetFieldValue(ref Model.position, value, nameof(StickyNote.position)); }
         }
 
         public InternalVector2Int Size
         {
             get => Model.size;
-            set => SetFieldValue(ref Model.size, value, nameof(StickyNote.size));
+            set { GraphEditSession.CheckElement(Owner, Model); SetFieldValue(ref Model.size, value, nameof(StickyNote.size)); }
         }
 
         public string Title
         {
             get => Model.title;
-            set => SetFieldValue(ref Model.title, value, nameof(StickyNote.title));
+            set { GraphEditSession.CheckElement(Owner, Model); SetFieldValue(ref Model.title, value, nameof(StickyNote.title)); }
         }
 
         public string Content
         {
             get => Model.content;
-            set => SetFieldValue(ref Model.content, value, nameof(StickyNote.content));
+            set { GraphEditSession.CheckElement(Owner, Model); SetFieldValue(ref Model.content, value, nameof(StickyNote.content)); }
         }
     }
 }

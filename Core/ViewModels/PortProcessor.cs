@@ -26,6 +26,8 @@ namespace Atom.GraphProcessor
     [ViewModel(typeof(BasePort))]
     public partial class PortProcessor : ViewModel, IGraphElementProcessor
     {
+        protected override void DispatchNotification(System.Action action) => GraphEditSession.Publish(Owner?.Owner, action);
+
         #region Fields
 
         private BasePort m_Model;
@@ -80,20 +82,24 @@ namespace Atom.GraphProcessor
             get { return m_Model.capacity; }
         }
 
-        public Type PortType
-        {
-            get => m_Model.portType == null ? typeof(object) : m_Model.portType;
-            set => SetFieldValue(ref m_Model.portType, value, nameof(BasePort.portType));
-        }
+        // 类型推导只影响当前端口，不能改写共享的声明类型。
+        private Type inferredType;
+        public Type PortType => inferredType ?? m_Model.portType ?? typeof(object);
 
         // 绑定只引用注册参数，实际值始终存储在节点模型上。
         public PortValueMode ValueMode { get; private set; }
         public string ParameterName { get; private set; }
-        public string DisplayName { get; internal set; }
-        public bool IsExecution { get; protected set; }
+        private string displayName;
+        public string DisplayName
+        {
+            get => displayName;
+            internal set => SetFieldValue(ref displayName, value, nameof(DisplayName));
+        }
+        public bool IsExecution => m_Model.portType == typeof(ExecutionSignal);
 
         public PortProcessor BindValue(PortValueMode mode, string parameter = null, string label = null)
         {
+            GraphEditSession.RequireAvailable(this);
             if (Owner != null || IsExecution || ValueMode != PortValueMode.None)
                 throw new InvalidOperationException("请在添加数据端口前声明一次值绑定。");
             bool input = mode == PortValueMode.InputDefault;
@@ -109,7 +115,7 @@ namespace Atom.GraphProcessor
         }
 
         public GraphNodeRegistry.Parameter BoundParameter => ParameterName == null ? null :
-            (Owner?.Definition ?? (Owner?.Owner as IGraphProfile)?.Registry.Find(Owner.ModelType))?.Find(ParameterName);
+            (Owner?.Definition ?? Owner?.Owner?.NodeDefinitions?.Find(Owner.ModelType))?.Find(ParameterName);
 
         public bool HideLabel
         {
@@ -138,7 +144,7 @@ namespace Atom.GraphProcessor
 
         #region API
 
-        public void ConnectTo(BaseConnectionProcessor connection)
+        internal void ConnectTo(BaseConnectionProcessor connection)
         {
             m_Connections.Add(connection);
 
@@ -166,28 +172,34 @@ namespace Atom.GraphProcessor
                 }
             }
 
-            OnConnected?.Invoke(connection);
-            OnConnectionChanged?.Invoke();
+            InvalidateConditionValue();
+            GraphEditSession.Publish(Owner?.Owner, OnConnected, connection);
+            if (OnConnectionChanged != null)
+                foreach (Action callback in OnConnectionChanged.GetInvocationList()) GraphEditSession.Publish(Owner?.Owner, callback);
         }
 
         internal void InsertConnection(BaseConnectionProcessor connection, int index)
         {
             m_Connections.Insert(index, connection);
-            OnConnected?.Invoke(connection);
-            OnConnectionChanged?.Invoke();
+            InvalidateConditionValue();
+            GraphEditSession.Publish(Owner?.Owner, OnConnected, connection);
+            if (OnConnectionChanged != null)
+                foreach (Action callback in OnConnectionChanged.GetInvocationList()) GraphEditSession.Publish(Owner?.Owner, callback);
         }
 
-        public void DisconnectTo(BaseConnectionProcessor connection)
+        internal void DisconnectTo(BaseConnectionProcessor connection)
         {
             m_Connections.Remove(connection);
-            onDisconnected?.Invoke(connection);
-            OnConnectionChanged?.Invoke();
+            InvalidateConditionValue();
+            GraphEditSession.Publish(Owner?.Owner, onDisconnected, connection);
+            if (OnConnectionChanged != null)
+                foreach (Action callback in OnConnectionChanged.GetInvocationList()) GraphEditSession.Publish(Owner?.Owner, callback);
         }
 
         /// <summary>
         /// 整理
         /// </summary>
-        public bool Trim()
+        internal bool Trim()
         {
             var removeNum = m_Connections.RemoveAll(ConnectionProcessorComparer.EmptyComparer);
 

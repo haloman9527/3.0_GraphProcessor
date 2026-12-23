@@ -17,11 +17,21 @@ namespace Atom.GraphProcessor
     // 独立交换格式，避免在文档里保存运行时类型、Unity 对象或有精度风险的数字 ID。
     public sealed class GraphDocumentV3
     {
+        public sealed class Node
+        {
+            public string id, type;
+            public int? nodeVersion;
+            public List<GraphPort> ports;
+            public string title;
+            public int x, y;
+            public Dictionary<string,object> parameters = new Dictionary<string,object>();
+        }
+
         public int version;
         public string kind;
         public float zoom;
         public InternalVector2Int pan;
-        public List<GraphDocument.Node> nodes;
+        public List<Node> nodes;
         public List<GraphLinkInfo> connections;
         public List<Variable> variables;
         public List<Frame> groups;
@@ -96,54 +106,63 @@ namespace Atom.GraphProcessor
 
         private static void CheckLayout(float scale, List<Frame> frames)
         {
-            static bool Invalid(float x) => float.IsInfinity(x) || float.IsNaN(x);
-            if (Invalid(scale) || scale <= 0) throw new FormatException("缩放比例必须为正数。");
+            if (!GraphValidationUtil.ValidScale(scale)) throw new FormatException("缩放比例必须为正数。");
             foreach (var frame in frames)
             {
                 if (frame?.nodes == null) throw new FormatException("分组缺失或未提供成员列表。");
-                var c = frame.color;
-                if (Invalid(c.r) || Invalid(c.g) || Invalid(c.b) || Invalid(c.a)) throw new FormatException("分组颜色必须为有限数值。");
+                if (!GraphValidationUtil.ValidColor(frame.color)) throw new FormatException("分组颜色必须为有限数值。");
             }
         }
 
         public static GraphDocumentV3 Export(BaseGraphProcessor graph)
         {
-            if (!(graph is IGraphProfile profile)) throw new ArgumentException("图未声明注册表。");
-            var report = profile.Validate(true);
+            var registry = graph?.NodeDefinitions;
+            if (registry?.Kind == null) throw new NotSupportedException("当前图未声明文档类型。");
+            var report = graph.Validate(true);
             if (!report.IsValid) throw new FormatException(report.issues[0].message);
             var data = graph.Model;
+            if (data.connections.Exists(e => e.data != null))
+                throw new NotSupportedException("V3 不支持自定义连线业务数据，请保存原生图资产。");
             var doc = new GraphDocumentV3
             {
-                version = 3, kind = profile.Kind, zoom = data.zoom, pan = data.pan,
+                version = 3, kind = registry.Kind, zoom = data.zoom, pan = data.pan,
                 variables = data.variables.ConvertAll(Variable.Encode), connections = report.connections,
-                nodes = new List<GraphDocument.Node>(data.nodes.Count),
+                nodes = new List<Node>(data.nodes.Count),
                 groups = report.groups ?? new List<Frame>(), notes = report.notes ?? new List<Note>()
             };
             CheckLayout(doc.zoom, doc.groups);
             foreach (var model in data.nodes)
             {
-                var node = new GraphDocument.Node { id = GraphWorkflow.Id(model.id), x = model.position.x, y = model.position.y };
-                if (model is GraphVariableNode reference)
+                var node = new Node { id = GraphWorkflow.Id(model.id), x = model.position.x, y = model.position.y };
+                if (model.data is PortConversionNode conversion)
+                {
+                    node.type = "$convert";
+                    node.parameters.Add("rule", conversion.ruleId);
+                }
+                else if (model.data is GraphVariableNode reference)
                 {
                     node.type = reference.write ? "$set" : "$get";
                     node.parameters.Add("variableId", reference.variableId);
                 }
                 else
                 {
-                    var entry = profile.Registry.Find(model.GetType()) ?? throw new FormatException($"节点 {model.id} 未注册。");
-                    entry.Encode(model, node);
+                    var entry = graph.Nodes[model.id].Definition ?? registry.Find(model.data.GetType()) ?? throw new FormatException($"节点 {model.id} 未注册。");
+                    entry.Encode(model.data, node);
                 }
+                node.title = graph.Nodes[model.id].Title;
+                node.ports = model.ports.ConvertAll(p => p.Copy());
                 doc.nodes.Add(node);
             }
             return doc;
         }
 
-        public BaseGraphProcessor Build<T>(string expectedKind, GraphNodeRegistry registry) where T : BaseGraph, new()
+        public BaseGraphProcessor Build<T>(GraphNodeRegistry registry) where T : GraphData, new()
         {
+            var expectedKind = registry?.Kind ?? throw new NotSupportedException("当前图未声明文档类型。");
             if (version != 3 || kind != expectedKind || variables == null || nodes == null || connections == null || groups == null || notes == null)
                 throw new FormatException($"需要完整的 {expectedKind} v3 文档。");
             CheckLayout(zoom, groups);
-            var data = new T { zoom = zoom, pan = pan };
+            var data = new Graph(new T()) { zoom = zoom, pan = pan };
             var byId = new Dictionary<string, GraphVariable>(StringComparer.Ordinal);
             foreach (var item in variables)
             {
@@ -155,10 +174,17 @@ namespace Atom.GraphProcessor
             foreach (var node in nodes)
             {
                 if (node?.parameters == null) throw new FormatException("节点或参数列表缺失。");
-                BaseNode model;
-                if (node.type == "$get" || node.type == "$set")
+                GraphNodeData model;
+                if (node.type == "$convert")
                 {
-                    if (node.pins?.Count > 0 || node.nodeVersion.HasValue && node.nodeVersion != 1)
+                    if (node.ports?.Exists(p => p?.origin == PortOrigin.Dynamic) == true || (node.nodeVersion ?? 1) != 1 || node.parameters.Count != 1 ||
+                        !node.parameters.TryGetValue("rule", out var key) || !(key is string rule) || registry.Converters.FindExplicit(rule) == null)
+                        throw new FormatException($"节点 {node.id} 的转换规则无效。");
+                    model = new PortConversionNode { ruleId = rule };
+                }
+                else if (node.type == "$get" || node.type == "$set")
+                {
+                    if (node.ports?.Exists(p => p?.origin == PortOrigin.Dynamic) == true || node.nodeVersion.HasValue && node.nodeVersion != 1)
                         throw new FormatException($"变量节点 {node.id} 的版本或端口无效。");
                     if (node.parameters.Count != 1 || !node.parameters.TryGetValue("variableId", out var key) ||
                         !(key is string id) || !byId.TryGetValue(id, out var definition)) throw new FormatException($"无效的变量引用 {node.id}。");
@@ -169,14 +195,20 @@ namespace Atom.GraphProcessor
                     var entry = registry.Find(node.type) ?? throw new FormatException($"节点 {node.type} 未注册。");
                     model = entry.Decode(node);
                 }
-                model.id = GraphTransaction.ParseId(node.id);
-                model.position = new InternalVector2Int(node.x, node.y);
-                data.nodes.Add(model);
+                var record = registry.CreateRecord(GraphTransaction.ParseId(node.id), model, new InternalVector2Int(node.x, node.y));
+                record.title = node.title;
+                record.ports = node.ports?.ConvertAll(p => p?.Copy()) ?? new List<GraphPort>();
+                data.nodes.Add(record);
             }
+            var assigned = new GraphConnectionIds();
+            foreach (var edge in connections)
+                if (edge?.id != null && !assigned.Add(GraphTransaction.ParseId(edge.id)))
+                    throw new FormatException($"[InvalidConnectionId] 连线 ID 重复，#{edge.id}。");
             foreach (var edge in connections)
             {
                 if (edge == null) throw new FormatException("缺少连线数据。");
-                data.connections.Add(new BaseConnection { fromNode = GraphTransaction.ParseId(edge.from), fromPort = edge.fromPort,
+                data.connections.Add(new GraphConnection { id = edge.id == null ? assigned.Allocate() : GraphTransaction.ParseId(edge.id),
+                    fromNode = GraphTransaction.ParseId(edge.from), fromPort = edge.fromPort,
                     toNode = GraphTransaction.ParseId(edge.to), toPort = edge.toPort });
             }
             foreach (var g in groups)
@@ -187,10 +219,9 @@ namespace Atom.GraphProcessor
                 if (n == null) throw new FormatException("便签不能为空。");
                 data.notes.Add(new StickyNote { id = GraphTransaction.ParseId(n.id), title = n.title, content = n.content, position = n.position, size = n.size });
             }
-            // 先检查原始模型，避免处理器初始化时移除有问题的分组成员或重复记录。
             var validation = GraphValidationUtil.Validate(data);
             if (validation.HasIssues) throw new FormatException(validation.Messages[0]);
-            var result = (BaseGraphProcessor)ViewModelFactory.ProduceViewModel(data);
+            var result = data.CreateProcessor();
             if (variables.Count != 0 && !GraphCapabilities.AllowsVariables(result)) throw new FormatException("当前图不支持黑板变量。");
             return result;
         }

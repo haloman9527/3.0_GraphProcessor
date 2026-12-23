@@ -11,73 +11,308 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: d1f6c525889a40ca94a919197fbddad5, type: 3}
   m_Name: VerticalPorts
-  m_EditorClassIdentifier: Atom.GraphProcessor::Atom.GraphProcessor.Examples.FrostGraphAsset
-  subtitle:
-  iconOverride:
+  m_EditorClassIdentifier: Atom.GraphProcessor.Examples::Atom.GraphProcessor.Examples.FrostGraphAsset
   data:
+    data:
+      rid: 4580484582054560381
     zoom: 1
     pan:
-      x: 0
-      y: 0
+      x: 440
+      y: 4
     nodes:
-    - rid: 4580484603048886687
-    - rid: 4580484603048886688
-    - rid: 4580484603048886689
-    identities: []
+    - data:
+        rid: 4580484582054560382
+      typeKey: demo.vertical
+      schemaVersion: 1
+      id: 5
+      position:
+        x: 320
+        y: 320
+      title: "\u4E0A\u4E0B\u7AEF\u53E3\u5206\u652F"
+      ports:
+      - id: "\u6267\u884C"
+        displayName: "进入"
+        description:
+        typeKey: Atom.GraphProcessor.ExecutionSignal
+        direction: 2
+        capacity: 0
+        kind: 1
+        origin: 0
+      - id: "\u6761\u4EF6"
+        displayName: "\u6761\u4EF6"
+        description:
+        typeKey: System.Boolean
+        direction: 0
+        capacity: 0
+        kind: 0
+        origin: 0
+      - id: "\u6210\u7ACB"
+        displayName: "条件成立"
+        description:
+        typeKey: Atom.GraphProcessor.ExecutionSignal
+        direction: 3
+        capacity: 1
+        kind: 1
+        origin: 0
+      - id: "\u4E0D\u6210\u7ACB"
+        displayName: "条件不成立"
+        description:
+        typeKey: Atom.GraphProcessor.ExecutionSignal
+        direction: 3
+        capacity: 1
+        kind: 1
+        origin: 0
+    - data:
+        rid: 4580484582054560383
+      typeKey: demo.vertical
+      schemaVersion: 1
+      id: 6
+      position:
+        x: 128
+        y: 640
+      title: "\u4E0A\u4E0B\u7AEF\u53E3\u5206\u652F"
+      ports:
+      - id: "\u6267\u884C"
+        displayName: "进入"
+        description:
+        typeKey: Atom.GraphProcessor.ExecutionSignal
+        direction: 2
+        capacity: 0
+        kind: 1
+        origin: 0
+      - id: "\u6761\u4EF6"
+        displayName: "\u6761\u4EF6"
+        description:
+        typeKey: System.Boolean
+        direction: 0
+        capacity: 0
+        kind: 0
+        origin: 0
+      - id: "\u6210\u7ACB"
+        displayName: "条件成立"
+        description:
+        typeKey: Atom.GraphProcessor.ExecutionSignal
+        direction: 3
+        capacity: 1
+        kind: 1
+        origin: 0
+      - id: "\u4E0D\u6210\u7ACB"
+        displayName: "条件不成立"
+        description:
+        typeKey: Atom.GraphProcessor.ExecutionSignal
+        direction: 3
+        capacity: 1
+        kind: 1
+        origin: 0
+    - data:
+        rid: 4580484582054560384
+      typeKey: damage
+      schemaVersion: 1
+      id: 923430289470914560
+      position:
+        x: -192
+        y: 80
+      title: "\u9020\u6210\u4F24\u5BB3"
+      ports:
+      - id: "\u6267\u884C"
+        displayName: "\u6267\u884C"
+        description:
+        typeKey: Atom.GraphProcessor.ExecutionSignal
+        direction: 0
+        capacity: 0
+        kind: 1
+        origin: 0
+      - id: "\u5B8C\u6210"
+        displayName: "\u5B8C\u6210"
+        description:
+        typeKey: Atom.GraphProcessor.ExecutionSignal
+        direction: 1
+        capacity: 1
+        kind: 1
+        origin: 0
+      - id: "\u76EE\u6807"
+        displayName: "\u76EE\u6807"
+        description:
+        typeKey: Atom.GraphProcessor.Examples.Targets
+        direction: 0
+        capacity: 0
+        kind: 0
+        origin: 0
+      - id: "\u547D\u4E2D\u7EC4"
+        displayName: "\u547D\u4E2D\u7EC4"
+        description:
+        typeKey: Atom.GraphProcessor.Examples.Targets
+        direction: 1
+        capacity: 1
+        kind: 0
+        origin: 0
+      - id: "\u4F24\u5BB3\u91CF"
+        displayName: amount
+        description:
+        typeKey: System.Single
+        direction: 0
+        capacity: 0
+        kind: 0
+        origin: 0
+      - id: "\u4F24\u5BB3\u7C7B\u578B"
+        displayName: element
+        description:
+        typeKey: System.String
+        direction: 0
+        capacity: 0
+        kind: 0
+        origin: 0
+      - id: "\u5141\u8BB8\u66B4\u51FB"
+        displayName: critical
+        description:
+        typeKey: System.Boolean
+        direction: 0
+        capacity: 0
+        kind: 0
+        origin: 0
+    - data:
+        rid: 4580484582054560385
+      typeKey: damage
+      schemaVersion: 1
+      id: 923430613355069440
+      position:
+        x: 704
+        y: 528
+      title: "\u9020\u6210\u4F24\u5BB3"
+      ports:
+      - id: "\u6267\u884C"
+        displayName: "\u6267\u884C"
+        description:
+        typeKey: Atom.GraphProcessor.ExecutionSignal
+        direction: 0
+        capacity: 0
+        kind: 1
+        origin: 0
+      - id: "\u5B8C\u6210"
+        displayName: "\u5B8C\u6210"
+        description:
+        typeKey: Atom.GraphProcessor.ExecutionSignal
+        direction: 1
+        capacity: 1
+        kind: 1
+        origin: 0
+      - id: "\u76EE\u6807"
+        displayName: "\u76EE\u6807"
+        description:
+        typeKey: Atom.GraphProcessor.Examples.Targets
+        direction: 0
+        capacity: 0
+        kind: 0
+        origin: 0
+      - id: "\u547D\u4E2D\u7EC4"
+        displayName: "\u547D\u4E2D\u7EC4"
+        description:
+        typeKey: Atom.GraphProcessor.Examples.Targets
+        direction: 1
+        capacity: 1
+        kind: 0
+        origin: 0
+      - id: "\u4F24\u5BB3\u91CF"
+        displayName: amount
+        description:
+        typeKey: System.Single
+        direction: 0
+        capacity: 0
+        kind: 0
+        origin: 0
+      - id: "\u4F24\u5BB3\u7C7B\u578B"
+        displayName: element
+        description:
+        typeKey: System.String
+        direction: 0
+        capacity: 0
+        kind: 0
+        origin: 0
+      - id: "\u5141\u8BB8\u66B4\u51FB"
+        displayName: critical
+        description:
+        typeKey: System.Boolean
+        direction: 0
+        capacity: 0
+        kind: 0
+        origin: 0
     connections:
-    - rid: 4580484603048886690
-    - rid: 4580484603048886691
+    - data:
+        rid: -2
+      typeKey:
+      schemaVersion: 0
+      id: 1
+      fromNode: 5
+      fromPort: "\u6210\u7ACB"
+      toNode: 6
+      toPort: "\u6267\u884C"
+    - data:
+        rid: -2
+      typeKey:
+      schemaVersion: 0
+      id: 3
+      fromNode: 923430289470914560
+      fromPort: "\u5B8C\u6210"
+      toNode: 5
+      toPort: "\u6267\u884C"
+    - data:
+        rid: -2
+      typeKey:
+      schemaVersion: 0
+      id: 5
+      fromNode: 5
+      fromPort: "\u4E0D\u6210\u7ACB"
+      toNode: 923430613355069440
+      toPort: "\u6267\u884C"
     variables: []
-    groups: []
+    groups:
+    - id: 923430761149759488
+      groupName: "\u65B0\u5206\u7EC4"
+      position:
+        x: 321
+        y: 349
+      size:
+        x: 420
+        y: 260
+      manualSize: 0
+      backgroundColor:
+        r: 0.3
+        g: 0.3
+        b: 0.3
+        a: 0.3
+      nodes: 050000000000000006000000000000000000c01340afd00c
     notes: []
-    placemats: []
   references:
     version: 2
     RefIds:
-    - rid: 4580484603048886687
-      type: {class: VerticalPortDemo, ns: Atom.GraphProcessor.Examples, asm: Atom.GraphProcessor}
+    - rid: -2
+      type: {class: , ns: , asm: }
+    - rid: 4580484582054560381
+      type: {class: FrostGraph, ns: Atom.GraphProcessor.Examples, asm: Atom.GraphProcessor.Examples}
       data:
-        id: 5
-        position:
-          x: 280
-          y: 75
-        typeKey: demo.vertical
-        schemaVersion: 1
-        pins: []
+    - rid: 4580484582054560382
+      type: {class: VerticalPortDemo, ns: Atom.GraphProcessor.Examples, asm: Atom.GraphProcessor.Examples}
+      data:
         condition: 1
-    - rid: 4580484603048886688
-      type: {class: VerticalPortDemo, ns: Atom.GraphProcessor.Examples, asm: Atom.GraphProcessor}
+    - rid: 4580484582054560383
+      type: {class: VerticalPortDemo, ns: Atom.GraphProcessor.Examples, asm: Atom.GraphProcessor.Examples}
       data:
-        id: 6
-        position:
-          x: 130
-          y: 390
-        typeKey: demo.vertical
-        schemaVersion: 1
-        pins: []
         condition: 1
-    - rid: 4580484603048886689
-      type: {class: VerticalPortDemo, ns: Atom.GraphProcessor.Examples, asm: Atom.GraphProcessor}
+    - rid: 4580484582054560384
+      type: {class: ApplyDamage, ns: Atom.GraphProcessor.Examples, asm: Atom.GraphProcessor.Examples}
       data:
-        id: 7
-        position:
-          x: 430
-          y: 390
-        typeKey: demo.vertical
-        schemaVersion: 1
-        pins: []
-        condition: 0
-    - rid: 4580484603048886690
-      type: {class: BaseConnection, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
+        resist: "\u5E38\u89C4\u6297\u6027"
+        amount: 100
+        criticalMultiplier: 1.5
+        cap: 1000
+        element: "\u51B0\u971C"
+        critical: 1
+    - rid: 4580484582054560385
+      type: {class: ApplyDamage, ns: Atom.GraphProcessor.Examples, asm: Atom.GraphProcessor.Examples}
       data:
-        fromNode: 5
-        fromPort: "\u6210\u7ACB"
-        toNode: 6
-        toPort: "\u6267\u884C"
-    - rid: 4580484603048886691
-      type: {class: BaseConnection, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
-      data:
-        fromNode: 5
-        fromPort: "\u4E0D\u6210\u7ACB"
-        toNode: 7
-        toPort: "\u6267\u884C"
+        resist: "\u5E38\u89C4\u6297\u6027"
+        amount: 100
+        criticalMultiplier: 1.5
+        cap: 1000
+        element: "\u51B0\u971C"
+        critical: 1

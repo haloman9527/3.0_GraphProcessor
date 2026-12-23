@@ -3,7 +3,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
-using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -122,7 +121,6 @@ namespace Atom.GraphProcessor.Editors
         {
             if (variableList == null || window.GraphProcessor == null) return;
             if (!showBlackboard) return;
-            blackboard.Footer.Clear();
             var query = variableSearch.value?.Trim() ?? "";
             bool Match(string value) => value.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
             var counts = blackboard.BeginRefresh();
@@ -158,8 +156,6 @@ namespace Atom.GraphProcessor.Editors
                 var hint = new Label(variables.Count == 0 ? "暂无图变量\n点击右上角 + 新建，或右键输入端口提升为变量。" : "没有符合条件的变量") { name = "VariableHint" };
                 blackboard.Add(() => hint, 70);
             }
-            var runtime = window.GraphProcessor.Blackboard.Blackboard.EnumerateValues().Where(p => Match(p.Key)).OrderBy(p => p.Key).ToList();
-            if (!onlyUnused && ScopeHeader("运行时", runtime.Count)) DrawRuntime(runtime);
             blackboard.EndRefresh();
             variableStats.text = $"{variables.Count} 个图变量    ·    {unused} 个未引用";
         }
@@ -183,50 +179,6 @@ namespace Atom.GraphProcessor.Editors
             header.Add(BlueprintArt.Spacer());
             header.Add(new Label(count.ToString()));
             return header;
-        }
-
-        private void DrawRuntime(IEnumerable<KeyValuePair<string, object>> values)
-        {
-            var info = new Label("只在当前会话有效，不写入图资产");
-            info.AddToClassList("var-category");
-            blackboard.Add(() => info, 30);
-            var board = window.GraphProcessor.Blackboard;
-            foreach (var entry in values) blackboard.Add(() => RuntimeRow(entry.Key));
-            VisualElement RuntimeRow(string id)
-            {
-                board.TryGet(id, out object current);
-                var row = new VisualElement();
-                row.AddToClassList("var-row");
-                var key = new Label(id) { tooltip = id };
-                key.AddToClassList("var-name");
-                row.Add(key);
-                var field = new TextField { isDelayed = true, value = current?.ToString() ?? "" };
-                field.SetEnabled(current == null || current is string || current.GetType().IsPrimitive);
-                field.RegisterValueChangedCallback(e =>
-                {
-                    try { board.Set(id, current == null ? e.newValue : Convert.ChangeType(e.newValue, current.GetType())); }
-                    catch (Exception ex) { field.SetValueWithoutNotify(e.previousValue); window.ShowNotification(new GUIContent(ex.Message)); }
-                });
-                row.Add(field);
-                row.Add(new Button(() => { board.Remove(id); RefreshBlackboardList(); }) { text = "×", tooltip = "移除临时值" });
-                return row;
-            }
-            var inputs = new VisualElement();
-            inputs.AddToClassList("var-row");
-            var keyField = new TextField { name = "RuntimeKey" };
-            keyField.textEdition.placeholder = "临时键";
-            var valueField = new TextField { name = "RuntimeValue" };
-            valueField.textEdition.placeholder = "字符串";
-            inputs.Add(keyField);
-            inputs.Add(valueField);
-            inputs.Add(new Button(() =>
-            {
-                string key = keyField.value?.Trim();
-                if (string.IsNullOrEmpty(key) || board.TryGet(key, out object _)) { window.ShowNotification(new GUIContent("请输入未使用的临时键")); return; }
-                board.Set(key, valueField.value ?? "");
-                RefreshBlackboardList();
-            }) { text = "+", tooltip = "添加临时值" });
-            blackboard.Footer.Add(inputs);
         }
     }
 }

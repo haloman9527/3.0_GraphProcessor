@@ -3,7 +3,7 @@ using Atom;
 using System;
 
 [Serializable]
-public abstract class BTBaseNode : BaseNode
+public abstract class BTBaseNode : GraphNodeData
 {
     public string comment = string.Empty;
 }
@@ -11,7 +11,7 @@ public abstract class BTBaseNode : BaseNode
 [ViewModel(typeof(BTBaseNode))]
 public abstract class BTBaseNodeProcessor : BaseNodeProcessor
 {
-    protected BTBaseNodeProcessor(BaseNode model) : base(model, FlowGraphProcessor.Definitions.Find(model.GetType())) { }
+    protected BTBaseNodeProcessor(GraphNode record) : base(record, FlowGraphProcessor.Definitions.Find(record.data.GetType())) { }
 
     protected abstract void Execute();
 

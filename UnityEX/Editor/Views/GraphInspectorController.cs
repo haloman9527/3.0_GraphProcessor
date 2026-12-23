@@ -106,9 +106,9 @@ namespace Atom.GraphProcessor.Editors
                         title.RemoveFromHierarchy();
                         var summary = new VisualElement { name = "InspectorSummary" };
                         var icon = new VisualElement { name = "InspectorIcon" };
-                        var glyph = BlueprintArt.Glyph(header.IconName, 23);
-                        glyph.tintColor = node.ViewModel.TitleColor.ToColor();
-                        icon.style.backgroundColor = Color.Lerp(BlueprintArt.ColorOf("#21242a"), glyph.tintColor, .15f);
+                        var glyph = BlueprintArt.Glyph(header.IconName, 23, node.ViewModel.TitleColor.ToColor());
+
+                        icon.style.backgroundColor = Color.Lerp(BlueprintArt.ColorOf("#21242a"), node.ViewModel.TitleColor.ToColor(), .15f);
                         icon.Add(glyph);
                         summary.Add(icon);
                         var labels = new VisualElement();
@@ -210,7 +210,7 @@ namespace Atom.GraphProcessor.Editors
                         continue;
 
                     var value = field.GetValue(model);
-                    if (value is IGraphAsset graphAsset && set.Add(graphAsset))
+                    if (value is UnityObject target && target && value is IGraphAsset graphAsset && set.Add(graphAsset))
                         result.Add(graphAsset);
                 }
             }
@@ -221,6 +221,24 @@ namespace Atom.GraphProcessor.Editors
         internal void AddNodeProperties(BaseNodeView node, VisualElement container)
         {
             var model = node.ViewModel.Model;
+            foreach (var port in node.ViewModel.Ports.Values)
+            {
+                if (!port.IsPlaceholder && !window.GraphProcessor.QuarantinedConnections.Any(e => e.FromPort == port || e.ToPort == port)) continue;
+                string action = port.Status == PortStatus.Unresolved ? "等待恢复脚本" : "右键端口修复";
+                container.Add(new Label($"⚠ {port.DisplayName ?? port.Name} · {port.TypeKey} · {action}")
+                    { enableRichText = false, style = { whiteSpace = WhiteSpace.Normal, color = BlueprintArt.ColorOf("#ff827a") } });
+            }
+            if (node.ViewModel is SubGraphProcessor call)
+            {
+                DrawSubGraph(call, container);
+                return;
+            }
+            if (node.ViewModel is PortConversionProcessor conversion)
+            {
+                container.Add(new Label(conversion.Tooltip));
+                container.Add(new Label("规则 ID · " + ((PortConversionNode)model).ruleId));
+                return;
+            }
             if (model is GraphVariableNode link)
             {
                 var variable = window.Variables.FindVariable(link.variableId);
@@ -229,10 +247,11 @@ namespace Atom.GraphProcessor.Editors
                 container.Add(new Button(() => { window.Variables.RevealVariable(variable); window.Variables.SelectVariable(variable.id); }) { text = "在黑板中编辑变量", name = "OpenVariable" });
                 return;
             }
-            var entry = (window.GraphProcessor as IGraphProfile)?.Registry.Find(model.GetType());
-            if (model is MissingGraphNode missing)
+            var entry = window.Context.ResolveDefinition(node.ViewModel);
+            if (model is MissingGraphNode)
             {
-                container.Add(new Label($"{missing.typeKey} · v{missing.schemaVersion}\n原类型缺失，已禁止覆盖。请恢复脚本并重新加载。")
+                var missing = node.ViewModel.Record;
+                container.Add(new Label($"{missing.typeKey} · v{missing.schemaVersion}\n{node.ViewModel.Tooltip}\n只读。请恢复匹配的脚本和声明后重新加载。")
                     { style = { whiteSpace = WhiteSpace.Normal } });
                 foreach (var edge in window.GraphProcessor.Model.connections)
                     if (edge != null && (edge.fromNode == missing.id || edge.toNode == missing.id))
@@ -254,7 +273,7 @@ namespace Atom.GraphProcessor.Editors
                 EditorGUI.BeginChangeCheck();
                 tree.BeginDraw(false);
                 foreach (var property in tree.EnumerateTree(false, true))
-                    if (property.Path != nameof(BaseNode.id) && property.Path != nameof(BaseNode.position)) property.Draw();
+                    property.Draw();
                 tree.EndDraw();
                 if (EditorGUI.EndChangeCheck()) before?.Commit(window.Context);
             }));
@@ -267,6 +286,74 @@ namespace Atom.GraphProcessor.Editors
                     container.Add(new Label($"{prefix}   {port.Name}   ·   {port.PortType.Name}   ({port.Connections.Count})"));
                 }
             }
+        }
+
+        private void DrawSubGraph(SubGraphProcessor call, VisualElement container)
+        {
+            var field = new ObjectField("子图资产") { name = "SubGraphAsset", objectType = typeof(ScriptableObject), allowSceneObjects = false };
+            field.SetValueWithoutNotify(call.Call.Asset);
+            container.Add(field);
+            var policies = new[] { EvaluationPolicy.Auto, EvaluationPolicy.Pure, EvaluationPolicy.PerRound, EvaluationPolicy.PerCall };
+            var strategy = new DropdownField("求值策略", new List<string> { "自动推导", "纯函数", "每轮一次", "每次调用" },
+                Array.IndexOf(policies, call.Policy)) { name = "SubGraphPolicy" };
+            var policyHint = new Label { style = { whiteSpace = WhiteSpace.Normal } };
+            void ShowPolicy(object value)
+            {
+                var policy = (EvaluationPolicy)value;
+                strategy.SetValueWithoutNotify(strategy.choices[Array.IndexOf(policies, policy)]);
+                policyHint.text = policy switch
+                {
+                    EvaluationPolicy.PerCall => "每次调用重新执行，同一次调用的所有输出共享结果。",
+                    EvaluationPolicy.PerRound => "本轮固定首次结果，即使输入改变也不会重新执行。",
+                    EvaluationPolicy.Pure => "本轮输入相同时复用结果，包含随机逻辑时也会复用。",
+                    _ => "按实际执行的节点推导，嵌套子图也会传递求值策略。"
+                };
+            }
+            ShowPolicy(call.Policy);
+            strategy.RegisterValueChangedCallback(evt => window.Context.SetParameter(call, nameof(SubGraphNode.policy), policies[strategy.index], ShowPolicy));
+            container.Add(strategy);
+            container.Add(policyHint);
+            var hint = new HelpBox("选择可调用的图资产。未接线的输入使用子图默认值。", HelpBoxMessageType.Info);
+            void Bind(ScriptableObject asset)
+            {
+                field.SetValueWithoutNotify(call.Call.Asset);
+                try
+                {
+                    var change = new BindSubGraphCommand(call, asset, window.GraphAsset);
+                    if (change.DisconnectedCount > 0 && !EditorUtility.DisplayDialog("同步子图接口",
+                        $"将断开 {change.DisconnectedCount} 条不兼容的连线，可撤销。", "同步", "取消")) return;
+                    if (change.HasChanges)
+                    {
+                        var result = window.Context.Session.Execute(change);
+                        if (result.IsFailure) throw new InvalidOperationException(result.Issues[0].Message);
+                    }
+                    window.RefreshInspectorPanel();
+                }
+                catch (Exception error) { hint.messageType = HelpBoxMessageType.Error; hint.text = error.Message; }
+            }
+            field.RegisterValueChangedCallback(evt => Bind(evt.newValue as ScriptableObject));
+            var sync = new Button(() => Bind(call.Call.Asset)) { text = "同步端口", name = "SyncSubGraph" };
+            sync.SetEnabled(call.Call.Asset);
+            container.Add(sync);
+            container.Add(hint);
+            if (!call.Call.Asset || !(call.Call.Asset is ISubGraphAsset asset)) return;
+            try
+            {
+                var change = new BindSubGraphCommand(call, call.Call.Asset, window.GraphAsset);
+                var variables = asset.LoadGraph().variables;
+                if (change.HasChanges || !variables.Any(v => v.scope == VariableScope.Output))
+                {
+                    hint.messageType = HelpBoxMessageType.Warning;
+                    hint.text = change.HasChanges ? $"接口已变化，同步将断开 {change.DisconnectedCount} 条连线。" : "请在子图黑板中声明输出参数。";
+                }
+                foreach (var v in variables.Where(v => v.scope != VariableScope.Local).OrderBy(v => v.scope))
+                    container.Add(new Label($"{GraphVariableController.ScopeLabel(v.scope)} · {v.name}  ({v.kind})" +
+                        (v.scope == VariableScope.Input ? $"  默认 {v.Value}" : "")) { enableRichText = false });
+                foreach (var other in call.Ports.Values.SelectMany(p => p.Connections)
+                    .Select(e => e.FromNode == call ? e.ToNode : e.FromNode).Distinct())
+                    container.Add(window.SelectionTools.RelatedButton(other));
+            }
+            catch (Exception error) { hint.messageType = HelpBoxMessageType.Error; hint.text = error.Message; }
         }
 
         private void DisposeProperties()
@@ -298,7 +385,7 @@ namespace Atom.GraphProcessor.Editors
                 if (input.IsExecution) continue;
                 var p = input.BoundParameter;
                 if (p == null && !(input is BlueprintPort) && (input.Capacity != BasePort.Capacity.Single ||
-                    input.IsWildcard || input.IsVariablePin || node.Definition == null)) continue;
+                    input.IsWildcard || input.IsDynamicPort || node.Definition == null)) continue;
                 var slot = new VisualElement();
                 inputs.Add(slot);
                 slot.AddToClassList("bp-slot");
@@ -321,10 +408,15 @@ namespace Atom.GraphProcessor.Editors
                             if (p != null) slot.Add(saved);
                         }
                     }
-                    slot.style.display = input.IsActive && (edge != null || p == null || p.Editor.IsVisible(node.Model)) ? DisplayStyle.Flex : DisplayStyle.None;
-                    if (slot.Q("PinDot") == null)
+                    var state = input.Condition;
+                    slot.style.display = edge != null || state == ConditionState.Error || input.IsActive && (p == null || p.Editor.Visibility(node) != ConditionState.Inactive)
+                        ? DisplayStyle.Flex : DisplayStyle.None;
+                    slot.style.opacity = input.IsActive ? 1f : .55f;
+                    slot.EnableInClassList("gp-error", state == ConditionState.Error);
+                    slot.tooltip = input.ConditionError ?? (state == ConditionState.Runtime ? "条件由运行时输入决定" : input.IsActive ? "" : "已停用，保留原连线");
+                    if (slot.Q("PortDot") == null)
                     {
-                        var dot = new VisualElement { name = "PinDot", pickingMode = PickingMode.Ignore };
+                        var dot = new VisualElement { name = "PortDot", pickingMode = PickingMode.Ignore };
                         dot.style.backgroundColor = view.PortViews[input.Name].portColor;
                         slot.Add(dot);
                     }
@@ -350,7 +442,12 @@ namespace Atom.GraphProcessor.Editors
                     result.AddToClassList("gp-result");
                     row.Add(result);
                     outputs.Add(row);
-                    void SyncResult() => window.Context.Preview(output, result);
+                    void SyncResult()
+                    {
+                        row.style.display = output.IsActive || output.Connections.Count > 0 ? DisplayStyle.Flex : DisplayStyle.None;
+                        row.style.opacity = output.IsActive ? 1f : .55f;
+                        window.Context.Preview(output, result);
+                    }
                     SyncResult();
                     refreshResults += SyncResult;
                 }
@@ -367,7 +464,7 @@ namespace Atom.GraphProcessor.Editors
                 var fold = new Foldout { text = group.Key, value = true, name = "PropertyGroup-" + group.Key };
                 foreach (var p in group) fold.Add(MakeField(p, null));
                 advanced.Add(fold);
-                void SyncGroup() => fold.style.display = group.Any(p => p.Editor.IsVisible(node.Model)) ? DisplayStyle.Flex : DisplayStyle.None;
+                void SyncGroup() => fold.style.display = group.Any(p => p.Editor.Visibility(node) != ConditionState.Inactive) ? DisplayStyle.Flex : DisplayStyle.None;
                 SyncGroup();
                 refreshFields += SyncGroup;
             }
@@ -378,7 +475,7 @@ namespace Atom.GraphProcessor.Editors
                 {
                     foreach (var port in node.Ports.Values)
                     {
-                        if (port.IsWildcard || port.IsVariablePin)
+                        if (port.IsWildcard || port.IsDynamicPort)
                             related.Add(new Label($"{port.DisplayName ?? port.Name} · {(port.PortType == typeof(object) ? "通配" : port.PortType.Name)}"));
                         if (!port.IsActive && port.Connections.Count != 0) related.Add(new Label($"{port.Name} 已停用，保留原连线"));
                     }
@@ -406,7 +503,7 @@ namespace Atom.GraphProcessor.Editors
             refreshLinks = RefreshLinks;
             Section("输入参数", inputs);
             Section("输出参数", outputs);
-            if (node.Header is IBlueprintHeader header && header.IconName == "curve") advanced.Add(BlueprintCurve.Create(node, window.Context));
+            BlueprintCurve.AddTo(advanced, node, window.Context);
             Section("高级配置", advanced);
             Section("关联节点", related);
             window.Context.Session.Changed += RefreshRegistered;
@@ -487,10 +584,11 @@ namespace Atom.GraphProcessor.Editors
         {
             var node = inspectedNode;
             if (node == null || !window.Context.Session.Graph.Nodes.TryGetValue(node.ID, out var active) || node != active) return;
+            var conditions = node.Definition?.HasInputConditions == true && change.Affects(node.ID);
             var links = change.LinksChanged(node.ID) || change.TitlesChanged;
-            if (links) refreshLinks?.Invoke();
-            if (links || change.HasDirectChange(node.ID)) refreshFields?.Invoke();
+            if (links || conditions) refreshLinks?.Invoke();
             if (change.Affects(node.ID)) refreshResults?.Invoke();
+            if (links || conditions || change.HasDirectChange(node.ID)) refreshFields?.Invoke();
         }
 
         public void Dispose()

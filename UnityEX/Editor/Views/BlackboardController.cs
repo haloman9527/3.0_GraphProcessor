@@ -20,13 +20,11 @@ namespace Atom.GraphProcessor.Editors
         private bool dirty = true;
 
         internal ScrollView View { get; } = new() { name = "VariableList", horizontalScrollerVisibility = ScrollerVisibility.Hidden };
-        internal VisualElement Footer { get; } = new() { style = { flexShrink = 0 } };
 
         internal BlackboardController(BaseGraphProcessor graph)
         {
             this.graph = graph;
             View.Add(body);
-            View.Add(Footer);
             graph.GraphEvents.Subscribe<AddNodeEventArgs>(Added);
             graph.GraphEvents.Subscribe<RemoveNodeEventArgs>(Removed);
             View.verticalScroller.valueChanged += Render;

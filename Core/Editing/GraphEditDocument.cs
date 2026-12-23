@@ -45,12 +45,101 @@ namespace Atom.GraphProcessor
     public sealed partial class GraphEditSession : IDisposable
     {
         // 按工作模型的对象身份约束写入，不把编辑器状态放入数据类或序列化快照。
-        private static readonly ConditionalWeakTable<BaseGraph, GraphEditSession> Writers = new ConditionalWeakTable<BaseGraph, GraphEditSession>();
-        internal static GraphEditSession Find(BaseGraph model) => Writers.TryGetValue(model, out var session) ? session : null;
+        private static readonly ConditionalWeakTable<Graph, GraphEditSession> Writers = new ConditionalWeakTable<Graph, GraphEditSession>();
+        internal static GraphEditSession Find(Graph model) => Writers.TryGetValue(model, out var session) ? session : null;
+        // 弱键不延长对象寿命。标记不引用会话，丢弃历史后旧对象可以再次使用。
+        private sealed class Reservation
+        {
+            internal bool Released;
+        }
+        // 每个对象单独持有一个槽位，撤销和重做只更换归属，不反复移除和重建弱表项。
+        private sealed class ReservationSlot
+        {
+            internal Reservation Owner;
+            internal ReservationSlot(Reservation owner) => Owner = owner;
+        }
+        private static readonly ConditionalWeakTable<object, ReservationSlot> Reservations = new ConditionalWeakTable<object, ReservationSlot>();
+        private readonly Reservation live = new Reservation();
+        private Reservation editing;
+
+        private static void Reserve(object item, Reservation owner)
+        {
+            if (item == null) return;
+            if (owner == null) { Reservations.Remove(item); return; }
+            if (Reservations.TryGetValue(item, out var slot)) slot.Owner = owner;
+            else Reservations.Add(item, new ReservationSlot(owner));
+        }
+
+        internal static void RequireAvailable(object item, BaseGraphProcessor restoring = null)
+        {
+            if (item == null || !Reservations.TryGetValue(item, out var slot) || slot.Owner.Released) return;
+            if (restoring?.ActiveChanges != null && Find(restoring.Model)?.editing == slot.Owner) return;
+            throw new InvalidOperationException("对象仍属于活动图或撤销历史，不能重复挂载或修改。请使用独立副本。");
+        }
+
+        internal static void RequireRecordAvailable(GraphNode record, BaseGraphProcessor restoring = null)
+        {
+            RequireAvailable(record, restoring);
+            RequireAvailable(record.data, restoring);
+        }
+
+        internal void TrackRecord(GraphNode record, bool attachedToGraph)
+        {
+            var owner = attachedToGraph ? live : editing;
+            Reserve(record, owner);
+            Reserve(record.data, owner);
+        }
+
+        internal static void TrackPort(PortProcessor port, BaseGraphProcessor graph, bool attachedToNode)
+        {
+            if (graph != null) Reserve(port, attachedToNode ? null : Find(graph.Model)?.editing);
+        }
+
+        internal static void RequireOwner(BaseGraphProcessor graph, object record)
+        {
+            if (graph != null && Reservations.TryGetValue(record, out var slot) && !slot.Owner.Released && Find(graph.Model)?.live != slot.Owner)
+                throw new InvalidOperationException("对象由另一张图或撤销记录持有。");
+        }
+
+        internal static void CheckElement(BaseGraphProcessor graph, object model)
+        {
+            if (graph == null) RequireAvailable(model);
+            else { RequireOwner(graph, model); RequireWrite(graph); }
+        }
+
+        internal void TrackElement(object model, bool active) => Reserve(model, active ? live : editing);
+
+        // 命令失败时丢弃尚未发出的通知，只有成功提交后才允许观察最终结构。
+        private System.Collections.Generic.List<Action> notifications;
+        internal static void Publish(BaseGraphProcessor graph, Action action)
+        {
+            var session = graph == null ? null : Find(graph.Model);
+            if (session == null) { action(); return; }
+            if (session.IsApplying && !session.IsNotifying)
+                (session.notifications ??= new System.Collections.Generic.List<Action>()).Add(action);
+            else session.Deliver(action);
+        }
+
+        private void Deliver(Action action)
+        {
+            bool previous = IsNotifying;
+            IsNotifying = true;
+            try { action(); }
+            catch (Exception error) { ReportNotificationFailure(error); }
+            finally { IsNotifying = previous; }
+        }
+
+        internal static void Publish<T>(BaseGraphProcessor graph, Action<T> handlers, T item)
+        {
+            if (handlers == null) return;
+            foreach (Action<T> handler in handlers.GetInvocationList()) Publish(graph, () => handler(item));
+        }
+
         private bool attached;
         internal static void RequireWrite(BaseGraphProcessor graph)
         {
             if (graph == null) return;
+            if (graph.InLifecycle) throw new InvalidOperationException("节点和连线生命周期回调中禁止修改图。");
             var writer = Find(graph.Model);
             if (writer == null) return;
             if (writer.Graph != graph || writer.IsFaulted || writer.IsNotifying || (writer.attached || writer.Revision != 0 || writer.IsEditing || writer.IsApplying) && graph.ActiveChanges == null)
@@ -112,6 +201,11 @@ namespace Atom.GraphProcessor
             IsNotifying = true;
             try
             {
+                if (change.HasValue && Graph.HasInputConditions)
+                {
+                    try { Graph.RefreshInputConditions(change.Value); }
+                    catch (Exception error) { ReportNotificationFailure(error); }
+                }
                 var handlers = HistoryChanged;
                 if (handlers != null)
                     foreach (Action handler in handlers.GetInvocationList())
@@ -144,8 +238,10 @@ namespace Atom.GraphProcessor
                     group?.Dispose();
                 }
                 gesture = null;
+                if (group != null) group.Objects.Released = true;
                 group = null;
                 history.Clear();
+                live.Released = true;
                 HistoryChanged = null;
                 Changed = null;
                 NotificationFailed = null;
