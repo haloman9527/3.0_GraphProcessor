@@ -1,0 +1,83 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d1f6c525889a40ca94a919197fbddad5, type: 3}
+  m_Name: VerticalPorts
+  m_EditorClassIdentifier: Atom.GraphProcessor::Atom.GraphProcessor.Examples.FrostGraphAsset
+  subtitle:
+  iconOverride:
+  data:
+    zoom: 1
+    pan:
+      x: 0
+      y: 0
+    nodes:
+    - rid: 4580484603048886687
+    - rid: 4580484603048886688
+    - rid: 4580484603048886689
+    identities: []
+    connections:
+    - rid: 4580484603048886690
+    - rid: 4580484603048886691
+    variables: []
+    groups: []
+    notes: []
+    placemats: []
+  references:
+    version: 2
+    RefIds:
+    - rid: 4580484603048886687
+      type: {class: VerticalPortDemo, ns: Atom.GraphProcessor.Examples, asm: Atom.GraphProcessor}
+      data:
+        id: 5
+        position:
+          x: 280
+          y: 75
+        typeKey: demo.vertical
+        schemaVersion: 1
+        pins: []
+        condition: 1
+    - rid: 4580484603048886688
+      type: {class: VerticalPortDemo, ns: Atom.GraphProcessor.Examples, asm: Atom.GraphProcessor}
+      data:
+        id: 6
+        position:
+          x: 130
+          y: 390
+        typeKey: demo.vertical
+        schemaVersion: 1
+        pins: []
+        condition: 1
+    - rid: 4580484603048886689
+      type: {class: VerticalPortDemo, ns: Atom.GraphProcessor.Examples, asm: Atom.GraphProcessor}
+      data:
+        id: 7
+        position:
+          x: 430
+          y: 390
+        typeKey: demo.vertical
+        schemaVersion: 1
+        pins: []
+        condition: 0
+    - rid: 4580484603048886690
+      type: {class: BaseConnection, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
+      data:
+        fromNode: 5
+        fromPort: "\u6210\u7ACB"
+        toNode: 6
+        toPort: "\u6267\u884C"
+    - rid: 4580484603048886691
+      type: {class: BaseConnection, ns: Atom.GraphProcessor, asm: Atom.GraphProcessor}
+      data:
+        fromNode: 5
+        fromPort: "\u4E0D\u6210\u7ACB"
+        toNode: 7
+        toPort: "\u6267\u884C"

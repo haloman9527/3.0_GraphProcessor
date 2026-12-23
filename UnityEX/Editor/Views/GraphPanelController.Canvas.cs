@@ -156,8 +156,7 @@ namespace Atom.GraphProcessor.Editors
             var dialog = new VisualElement { name = "HelpDialog" };
             helpLayer.Add(dialog);
             var title = new VisualElement { name = "HelpTitle" };
-            var doc = window.GraphProcessor as IBlueprintDocument;
-            title.Add(new Label((doc?.DisplayName ?? "Atom Graph") + " · 交互说明"));
+            title.Add(new Label(window.Toolbar.GraphName + " · 交互说明") { name = "GraphHelpTitle", enableRichText = false });
             title.Add(BlueprintArt.Spacer());
             var close = BlueprintArt.ActionButton("CloseHelp", null, "关闭", CloseGraphHelp, 44);
             title.Add(close);
@@ -165,7 +164,7 @@ namespace Atom.GraphProcessor.Editors
             var scroll = new ScrollView { horizontalScrollerVisibility = ScrollerVisibility.Hidden };
             dialog.Add(scroll);
             void Line(string text) => scroll.Add(new Label(text));
-            Line(doc != null ? "试试把「范围查询」的半径改为 10，再把左下方「技能系数」的数值输出拖到半径端口。断开连线后，半径会恢复为 10。" : "拖动节点标题移动节点。点击工具栏最左侧的 Atom Graph 可以添加节点、打开节点库和黑板，或查看资产差异。");
+            Line("拖动节点标题移动节点。点击工具栏最左侧的 Atom Graph 可以添加节点、打开节点库和黑板，或查看资产差异。");
             Line("从一个端口拖到兼容端口即可接线。双击连线、Alt 点击输入端口或点击检查器中的断开图标移除连接。白色箭头表示执行，蓝色为目标组，绿色为数值。左右拖动 ↔ 连续调值，松开记为一次修改。数值框内 Enter 确认，Esc 还原。Ctrl / Cmd + Z 撤销，Ctrl / Cmd + Y 重做。");
             Line("Shift + 单击选择当前节点及下游。Shift + 拖动移出分组。右键「移出分组」可保留节点位置，支持多选。");
             Line("检查器固定在右侧，点击工具栏的「检查器」可收起或展开。拖动大纲标签或标题到左右侧栏停靠，拉到画布中央浮动。右键大纲标签也可选择位置。按 Tab 专注，Esc 退出。滚轮缩放，空白处平移，F 全图，Ctrl+F 查找，Space 创建节点。");

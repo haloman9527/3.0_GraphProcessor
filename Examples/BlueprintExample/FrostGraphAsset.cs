@@ -3,8 +3,13 @@ using UnityEngine;
 namespace Atom.GraphProcessor.Examples
 {
     [CreateAssetMenu(menuName = "Atom/Graph/冰霜新星", fileName = "冰霜新星")]
-    public sealed class FrostGraphAsset : ScriptableObject, IGraphAsset
+    public sealed class FrostGraphAsset : ScriptableObject, IGraphAsset, IGraphAssetPresentation
     {
+        [SerializeField, InspectorName("副标题")] private string subtitle;
+        [SerializeField, InspectorName("图标"), Tooltip("填写图标名，如 bolt、graph、ice。留空使用图类型默认图标。")]
+        private string iconOverride;
+        public string Subtitle => subtitle;
+        public string IconOverride => iconOverride;
         [SerializeField] private FrostGraph data = FrostGraph.Example();
         public Type GraphType => typeof(FrostGraph);
         public BaseGraph LoadGraph() => data;
@@ -41,6 +46,24 @@ namespace Atom.GraphProcessor.Examples
             Wire(5, "命中组", 6, "目标");
             return graph;
         }
+    }
+
+    [Serializable]
+    public sealed class VerticalPortDemo : BaseNode
+    {
+        public bool condition = true;
+    }
+
+    public sealed class VerticalPortDemoDefinition : NodeDefinition<VerticalPortDemo>
+    {
+        protected override void Define(NodeBuilder<VerticalPortDemo> node) => node.Key("demo.vertical")
+            .Menu("测试/上下端口分支").Category("测试").Icon("bolt").Color(.43f, .35f, .76f)
+            .Keywords("上下布局", "纵向", "垂直", "vertical", "branch")
+            .Tooltip("从顶部接入执行线，左侧设置条件，底部从左到右分别为成立和不成立。仅演示布局与连线。")
+            .ExecutionInput("执行", vertical: true)
+            .Input("条件", n => n.condition, "条件")
+            .ExecutionOutput("成立", vertical: true)
+            .ExecutionOutput("不成立", vertical: true);
     }
 
     [Serializable]
@@ -101,9 +124,6 @@ namespace Atom.GraphProcessor.Examples
     {
         public FrostGraphProcessor(FrostGraph graph) : base(graph) { }
         public string Kind => "frost";
-        public string DisplayName => "冰霜新星";
-        public string Subtitle => "Frost Nova";
-        public string Breadcrumb => "技能库　/　冰霜新星　/　";
         public string TabIcon => "ice";
         public long InitialSelection => 5;
         public BaseGraph CreateExample() => FrostGraph.Example();
@@ -130,6 +150,7 @@ namespace Atom.GraphProcessor.Examples
             .Register<FreezeTargetDefinition>()
             .Register<ComplexPropertyDemoDefinition>()
             .Register<DynamicPortDemoDefinition>()
+            .Register<VerticalPortDemoDefinition>()
             .Register<DictionaryDemoNodeDefinition>();
     }
 

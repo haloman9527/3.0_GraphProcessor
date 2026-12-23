@@ -55,6 +55,7 @@ namespace Atom.GraphProcessor.Editors
 
             CapIconBG = new VisualElement();
             CapIconBG.name = "cap-icon-bg";
+            CapIconBG.pickingMode = PickingMode.Ignore;
             Connector.Add(CapIconBG);
 
             CapIcon = new VisualElement();
@@ -64,12 +65,8 @@ namespace Atom.GraphProcessor.Editors
 
             PortLabel.pickingMode = PickingMode.Position;
             Connector.pickingMode = PickingMode.Position;
-            bool vertical = orientation == Orientation.Vertical;
-            if (vertical)
-            {
-                PortLabel.style.display = DisplayStyle.None;
-                AddToClassList("vertical");
-            }
+            AddToClassList(orientation == Orientation.Horizontal ? "gp-horizontal" : "vertical");
+            AddToClassList(direction == Direction.Input ? "gp-in" : "gp-out");
 
             m_EdgeConnector = new EdgeConnector<BaseConnectionView>(connectorListener);
             ConnectionViews = new Dictionary<BaseConnectionProcessor, BaseConnectionView>();
@@ -104,7 +101,8 @@ namespace Atom.GraphProcessor.Editors
                 ViewModel.OnConnectionChanged += RefreshDefault;
                 RegisterCallback<MouseDownEvent>(OnAltClick, TrickleDown.TrickleDown);
             }
-            InitBlueprint(preview);
+            InitConnector();
+            InitValueControls(preview);
             if (ViewModel.IsVariablePin)
             {
                 var remove = new Button(preview ? null : () => GraphView.Context.Do(new GraphEditCommand(GraphView.ViewModel,
@@ -123,7 +121,10 @@ namespace Atom.GraphProcessor.Editors
             this.UnregisterCallback<MouseCaptureOutEvent>(OnMouseCaptureOut);
 
             ViewModel.PropertyChanged -= OnViewModelChanged;
-            if (node is BaseNodeView view) view.nodeBorder.UnregisterCallback<GeometryChangedEvent>(OnBorderChanged);
+            UnregisterCallback<CustomStyleResolvedEvent>(OnPortStyleResolved);
+            UnregisterCallback<GeometryChangedEvent>(AlignConnector);
+            Connector.UnregisterCallback<GeometryChangedEvent>(AlignConnector);
+            if (node is BaseNodeView view) view.nodeBorder.UnregisterCallback<GeometryChangedEvent>(AlignConnector);
             ViewModel.OnConnectionChanged -= RefreshDefault;
             if (readDefault != null) GraphView.Context.Unwatch(watchedNode, RefreshValue);
             UnregisterCallback<MouseDownEvent>(OnAltClick, TrickleDown.TrickleDown);
@@ -140,26 +141,27 @@ namespace Atom.GraphProcessor.Editors
         private Action readDefault;
         private long watchedNode;
 
-        private void InitBlueprint(bool preview)
+        private void InitConnector()
         {
-            var port = ViewModel;
-            bool execution = port.IsExecution;
-            AddToClassList(direction == Direction.Input ? "gp-in" : "gp-out");
-            if (orientation == Orientation.Horizontal) AddToClassList("gp-horizontal");
-            if (execution)
+            if (ViewModel.IsExecution)
             {
                 AddToClassList("gp-exec");
-                // 图标独立于 GraphView 的连接器重绘，命中区域仍由连接器负责。
                 CapIcon.AddToClassList("gp-exec-arrow");
             }
-            if (orientation == Orientation.Horizontal)
-            {
-                CapIconBG.pickingMode = PickingMode.Ignore;
-                Connector.RegisterCallback<GeometryChangedEvent>(_ => AlignConnector());
-                if (node is BaseNodeView view) view.nodeBorder.RegisterCallback<GeometryChangedEvent>(OnBorderChanged);
-                RegisterCallback<GeometryChangedEvent>(_ => AlignConnector());
-                RegisterCallback<CustomStyleResolvedEvent>(_ => RefreshDefault());
-            }
+            RegisterCallback<CustomStyleResolvedEvent>(OnPortStyleResolved);
+            RegisterCallback<GeometryChangedEvent>(AlignConnector);
+            Connector.RegisterCallback<GeometryChangedEvent>(AlignConnector);
+            if (node is BaseNodeView view) view.nodeBorder.RegisterCallback<GeometryChangedEvent>(AlignConnector);
+        }
+
+        private void OnPortStyleResolved(CustomStyleResolvedEvent evt)
+        {
+            RefreshConnector();
+        }
+
+        private void InitValueControls(bool preview)
+        {
+            var port = ViewModel;
             if (port.ValueMode == PortValueMode.OutputComputed)
             {
                 var result = new Label { name = "Preview-" + port.Name };
@@ -210,16 +212,21 @@ namespace Atom.GraphProcessor.Editors
             RefreshDefault();
         }
 
-        private void OnBorderChanged(GeometryChangedEvent evt) => AlignConnector();
-
-        private void AlignConnector()
+        private void AlignConnector(GeometryChangedEvent evt)
         {
-            if (!(node is BaseNodeView owner) || !(owner.nodeBorder.layout.width > 0) || !(Connector.layout.width > 0)) return;
-            // 移动真实连接器所在的端口，确保拖拽命中和曲线锚点与绘制位置一致。
+            if (!(node is BaseNodeView owner)) return;
+            bool horizontal = orientation == Orientation.Horizontal;
+            int axis = horizontal ? 0 : 1;
+            float extent = owner.nodeBorder.layout.size[axis];
+            if (!(extent > 0) || !(Connector.layout.size[axis] > 0)) return;
+            // 只沿连线方向移动真实端口，保留另一轴的布局顺序和间距。
             var center = Connector.ChangeCoordinatesTo(owner.nodeBorder, Connector.contentRect.center);
-            float edge = direction == Direction.Input ? 0 : owner.nodeBorder.layout.width;
-            float delta = edge - center.x;
-            if (Mathf.Abs(delta) > .51f) style.left = (style.left.keyword == StyleKeyword.Undefined ? style.left.value.value : 0f) + delta;
+            float delta = (direction == Direction.Input ? 0 : extent) - center[axis];
+            if (float.IsNaN(delta) || Mathf.Abs(delta) <= .51f) return;
+            var offset = horizontal ? style.left : style.top;
+            float adjusted = (offset.keyword == StyleKeyword.Undefined ? offset.value.value : 0f) + delta;
+            if (horizontal) style.left = adjusted;
+            else style.top = adjusted;
         }
 
         private void OnAltClick(MouseDownEvent evt)
@@ -247,16 +254,22 @@ namespace Atom.GraphProcessor.Editors
             if (port.IsWildcard) PortLabel.text = port.Name + " · " + (port.PortType == typeof(object) ? "通配" : port.PortType.Name);
         }
 
-        private void RefreshDefault()
+        private void RefreshConnector()
         {
-            RefreshDynamic();
             bool used = ViewModel.Connections.Count != 0;
             EnableInClassList("gp-connected", used);
             CapIconBG.style.borderLeftColor = CapIconBG.style.borderRightColor = portColor;
             CapIconBG.style.borderTopColor = CapIconBG.style.borderBottomColor = portColor;
             CapIconBG.style.backgroundColor = used ? portColor : new Color(.14f, .16f, .18f);
             Connector.MarkDirtyRepaint();
+        }
+
+        private void RefreshDefault()
+        {
+            RefreshDynamic();
+            RefreshConnector();
             if (sourceButton == null) return;
+            bool used = ViewModel.Connections.Count != 0;
             defaultField.style.display = used ? DisplayStyle.None : DisplayStyle.Flex;
             sourceButton.style.display = used ? DisplayStyle.Flex : DisplayStyle.None;
             sourceLabel.text = used ? ViewModel.Connections[0].FromPort.Owner.Title : string.Empty;
@@ -286,6 +299,7 @@ namespace Atom.GraphProcessor.Editors
                     this.portType = port.PortType;
                     RefreshDynamic();
                     RefreshPortDescription();
+                    RefreshConnector();
                     break;
                 }
                 case "m_HideLabel":

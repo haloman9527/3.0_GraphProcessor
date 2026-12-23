@@ -16,6 +16,10 @@ namespace Atom.GraphProcessor.Editors
 
         private VisualElement breadcrumbContainer;
         private Label breadcrumbPath;
+        private Image breadcrumbIcon;
+        private string lastName, lastSubtitle, lastIcon;
+        internal string GraphName => window.UnityGraphAsset && !string.IsNullOrWhiteSpace(window.UnityGraphAsset.name)
+            ? window.UnityGraphAsset.name : window.GraphProcessor.ModelType.Name;
         private Button diagnosticBadge;
         private ToolbarButton breadcrumbBackButton;
 
@@ -63,9 +67,12 @@ namespace Atom.GraphProcessor.Editors
             breadcrumbContainer = new VisualElement { name = "Breadcrumbs" };
             breadcrumbBackButton = new ToolbarButton(() => window.TryGoBackFromSubgraph()) { text = "上一级" };
             breadcrumbContainer.Add(breadcrumbBackButton);
-            breadcrumbPath = new Label { name = "GraphPath" };
+            breadcrumbPath = new Label { name = "GraphPath", enableRichText = false };
             breadcrumbPath.RegisterCallback<ClickEvent>(_ => { if (window.UnityGraphAsset) EditorGUIUtility.PingObject(window.UnityGraphAsset); });
             breadcrumbContainer.Add(breadcrumbPath);
+            breadcrumbIcon = new Image { name = "GraphIcon" };
+            breadcrumbContainer.Insert(0, breadcrumbIcon);
+            EditorApplication.projectChanged += RefreshBreadcrumbs;
             window.ToolbarCenter.Add(breadcrumbContainer);
 
             libraryButton = BlueprintArt.ActionButton("LibraryToggle", "graph", "节点库", window.Panels.ToggleLibrary, 77, "节点库 · 搜索节点，双击或回车添加");
@@ -184,6 +191,9 @@ namespace Atom.GraphProcessor.Editors
         internal void RefreshStatus()
         {
             if (window.Context == null) return;
+            var presentation = window.GraphAsset as IGraphAssetPresentation;
+            if (lastName != GraphName || lastSubtitle != presentation?.Subtitle || lastIcon != presentation?.IconOverride)
+                RefreshBreadcrumbs();
             undoButton.SetEnabled(window.Context.Session.CanUndo);
             redoButton.SetEnabled(window.Context.Session.CanRedo);
             undoButton.tooltip = "撤销 (Ctrl+Z)  " + window.Context.Session.UndoDescription;
@@ -233,19 +243,38 @@ namespace Atom.GraphProcessor.Editors
         {
             if (breadcrumbPath == null || window.GraphProcessor == null) return;
             compareButton?.SetEnabled(window.GraphAsset != null);
-            var path = window.UnityGraphAsset ? window.UnityGraphAsset.name : window.GraphProcessor.ModelType.Name;
-            if (window.UnityGraphOwner) path = window.UnityGraphOwner.name + "  /  " + path;
+            var asset = window.UnityGraphAsset;
+            var assetPath = asset ? AssetDatabase.GetAssetPath(asset) : string.Empty;
+            var presentation = window.GraphAsset as IGraphAssetPresentation;
+            lastName = GraphName;
+            lastSubtitle = presentation?.Subtitle;
+            lastIcon = presentation?.IconOverride;
+            var icon = string.IsNullOrWhiteSpace(lastIcon) ? (window.GraphProcessor as IBlueprintDocument)?.TabIcon : lastIcon.Trim();
+            BlueprintArt.Icon(breadcrumbIcon, icon ?? "graph", 16, "#a2abb9");
+
+            // 子图优先保留导航链。独立资产显示所在目录，悬停可查看完整路径。
+            var path = lastName;
+            if (window.UnityGraphOwner && window.UnityGraphOwner != asset) path = window.UnityGraphOwner.name + "  /  " + path;
+            else if (!window.ParentWindow && !string.IsNullOrEmpty(assetPath))
+            {
+                var folder = System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(assetPath));
+                if (!string.IsNullOrEmpty(folder)) path = folder + "  /  " + path;
+            }
             for (var ancestor = window.ParentWindow; ancestor; ancestor = ancestor.ParentWindow)
                 if (ancestor.UnityGraphAsset) path = ancestor.UnityGraphAsset.name + "  /  " + path;
-            var doc = window.GraphProcessor as IBlueprintDocument;
-            var title = doc?.Breadcrumb?.TrimEnd().TrimEnd('/').TrimEnd() ?? path;
-            breadcrumbPath.text = title + (window.hasUnsavedChanges ? " •" : string.Empty);
-            breadcrumbPath.tooltip = path;
+            if (!string.IsNullOrWhiteSpace(lastSubtitle)) path += "  ·  " + lastSubtitle.Trim();
+            breadcrumbPath.text = path + (window.hasUnsavedChanges ? " •" : string.Empty);
+            breadcrumbPath.tooltip = string.IsNullOrEmpty(assetPath) ? path : assetPath;
+            if (window.titleContent.text != lastName)
+                window.titleContent = new GUIContent(lastName, window.titleContent.image);
+            var help = window.rootVisualElement.Q<Label>("GraphHelpTitle");
+            if (help != null) help.text = lastName + " · 交互说明";
             breadcrumbBackButton.style.display = window.ParentWindow ? DisplayStyle.Flex : DisplayStyle.None;
         }
 
         public void Dispose()
         {
+            EditorApplication.projectChanged -= RefreshBreadcrumbs;
             window.rootVisualElement.UnregisterCallback<GeometryChangedEvent>(AdaptBlueprint);
             statusUpdate?.Pause();
             status?.Clear();

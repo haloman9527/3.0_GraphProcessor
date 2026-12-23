@@ -141,10 +141,10 @@ namespace Atom.GraphProcessor
 
         public NodeBuilder<TNode> RequiredInput<T>(string id, Capacity capacity = Capacity.Single)
             => Port(id, id, typeof(T), Direction.Left, capacity, PortValueMode.None);
-        public NodeBuilder<TNode> ExecutionInput(string id, Capacity capacity = Capacity.Single)
-            => Port(id, id, typeof(ExecutionSignal), Direction.Left, capacity, PortValueMode.None, execution: true);
-        public NodeBuilder<TNode> ExecutionOutput(string id, Capacity capacity = Capacity.Multi)
-            => Port(id, id, typeof(ExecutionSignal), Direction.Right, capacity, PortValueMode.None, execution: true);
+        public NodeBuilder<TNode> ExecutionInput(string id, Capacity capacity = Capacity.Single, bool vertical = false)
+            => Port(id, id, typeof(ExecutionSignal), vertical ? Direction.Top : Direction.Left, capacity, PortValueMode.None, execution: true);
+        public NodeBuilder<TNode> ExecutionOutput(string id, Capacity capacity = Capacity.Multi, bool vertical = false)
+            => Port(id, id, typeof(ExecutionSignal), vertical ? Direction.Bottom : Direction.Right, capacity, PortValueMode.None, execution: true);
 
         private NodeBuilder<TNode> Port(string id, string label, Type type, Direction direction, Capacity capacity,
             PortValueMode mode, Parameter binding = null, bool execution = false, bool cache = false)

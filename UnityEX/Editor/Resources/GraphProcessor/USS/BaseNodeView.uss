@@ -64,22 +64,12 @@
     flex-grow: 1;
 }
 
-#node-border > #top-input {
-    height: 15px;
-    justify-content: center;
-    align-items: center;
-    flex-direction: row;
-    background-color: rgba(78, 89, 113, 0.0);
-    border-color: rgba(40, 50, 70, 0.6);
-}
-
+#node-border > #top-input,
 #node-border > #bottom-input {
-    height: 15px;
+    overflow: visible;
     justify-content: center;
     align-items: center;
     flex-direction: row;
-    background-color: rgba(78, 89, 113, 0.0);
-    border-color: rgba(40, 50, 70, 0.6);
 }
 
 #divider {

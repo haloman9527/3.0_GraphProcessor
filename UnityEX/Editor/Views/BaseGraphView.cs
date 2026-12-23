@@ -383,10 +383,10 @@ namespace Atom.GraphProcessor.Editors
                 {
                     if (targetPort == sourcePortView)
                         continue;
-                    if (!IsCompatible(sourcePortView, targetPort, null))
-                        continue;
-
-                    targetPort.AddToClassList("port-compatible");
+                    if (sourcePortView.direction == targetPort.direction) continue;
+                    bool allowed = IsCompatible(sourcePortView, targetPort, null);
+                    targetPort.EnableInClassList("port-compatible", allowed);
+                    targetPort.EnableInClassList("gp-rejected", !allowed);
                     m_CompatibilityPreviewPorts.Add(targetPort);
                 }
             }
@@ -401,7 +401,10 @@ namespace Atom.GraphProcessor.Editors
             }
 
             for (var i = 0; i < m_CompatibilityPreviewPorts.Count; i++)
+            {
                 m_CompatibilityPreviewPorts[i].RemoveFromClassList("port-compatible");
+                m_CompatibilityPreviewPorts[i].RemoveFromClassList("gp-rejected");
+            }
             m_CompatibilityPreviewPorts.Clear();
         }
 

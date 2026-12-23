@@ -2,12 +2,16 @@ using System;
 
 namespace Atom.GraphProcessor
 {
+    // 可选的资产展示配置，留空时沿用图类型的默认图标。
+    public interface IGraphAssetPresentation
+    {
+        string Subtitle { get; }
+        string IconOverride { get; }
+    }
+
     public interface IBlueprintDocument
     {
-        string DisplayName { get; }
-        string Subtitle { get; }
         string TabIcon { get; }
-        string Breadcrumb { get; }
         long InitialSelection { get; }
         BaseGraph CreateExample();
         string[] Options(string name);
