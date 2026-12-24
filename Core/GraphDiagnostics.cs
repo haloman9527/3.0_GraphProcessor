@@ -11,11 +11,15 @@ namespace Atom.GraphProcessor
 
     public sealed class GraphDiagnosticRules
     {
+        private bool frozen;
+        internal void Freeze() => frozen = true;
+
         private readonly List<(string name, Action<BaseGraphProcessor, GraphReport> check)> rules =
             new List<(string, Action<BaseGraphProcessor, GraphReport>)>();
 
         public GraphDiagnosticRules Register(string name, Action<BaseGraphProcessor, GraphReport> check)
         {
+            if (frozen) throw new InvalidOperationException("图配置已经冻结。");
             if (string.IsNullOrWhiteSpace(name) || rules.Exists(r => r.name == name))
                 throw new ArgumentException("诊断规则名称不能为空或重复。", nameof(name));
             rules.Add((name, check ?? throw new ArgumentNullException(nameof(check))));
@@ -28,7 +32,7 @@ namespace Atom.GraphProcessor
             {
                 // 每个规则独立收集问题，异常不能清除其他规则的结果。
                 var findings = new GraphReport();
-                try { rule.check(graph, findings); }
+                try { rule.check(graph.ValidationCopy(), findings); }
                 catch (Exception ex) { result.Error("RuleFailed", $"规则 {rule.name} 失败，{ex.GetBaseException().Message}"); }
                 result.issues.AddRange(findings.issues);
                 result.warnings.AddRange(findings.warnings);

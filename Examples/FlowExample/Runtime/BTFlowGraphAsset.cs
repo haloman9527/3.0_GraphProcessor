@@ -35,7 +35,10 @@ public class FlowGraphProcessor : BaseGraphProcessor
 {
     public static GraphNodeRegistry Definitions { get; } = new GraphNodeRegistry("flow")
         .Register<BTStartNodeDefinition>()
-        .Register<BTMotionNodeDefinition>();
+        .Register<BTMotionNodeDefinition>()
+        .Configure(f => f.Use<IGraphDocumentReader>(new GraphDocumentReader<FlowGraph>(
+            data => GraphWorkflow.Id(data.startNodeID),
+            value => new FlowGraph { startNodeID = GraphTransaction.ParseId(value) })));
     public override GraphNodeRegistry NodeDefinitions => Definitions;
 
     private BTStartNodeProcessor StartNode { get; }

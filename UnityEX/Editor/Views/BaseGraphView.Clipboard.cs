@@ -69,7 +69,7 @@ namespace Atom.GraphProcessor.Editors
             var step = new InternalVector2Int(24 * s_PasteSerial, 24 * s_PasteSerial);
             var delta = (mouse - clip.Anchor) + step;
 
-            var nodeIdMap = new Dictionary<long, long>(clip.Nodes.Count);
+            var pastedNodes = new Dictionary<long, BaseNodeProcessor>(clip.Nodes.Count);
             var nodeVMs = new List<BaseNodeProcessor>(clip.Nodes.Count);
             for (var i = 0; i < clip.Nodes.Count; i++)
             {
@@ -78,8 +78,9 @@ namespace Atom.GraphProcessor.Editors
                 var oldId = nodeModel.id;
                 nodeModel.id = GraphProcessorUtil.GenerateId();
                 nodeModel.position = nodeModel.position + delta;
-                nodeIdMap[oldId] = nodeModel.id;
-                nodeVMs.Add(ViewModel.CreateProcessor(nodeModel));
+                var node = ViewModel.CreateProcessor(nodeModel);
+                pastedNodes.Add(oldId, node);
+                nodeVMs.Add(node);
             }
 
             var noteVMs = new List<StickyNoteProcessor>(clip.Notes.Count);
@@ -105,16 +106,8 @@ namespace Atom.GraphProcessor.Editors
                 for (var n = 0; n < clip.Groups[i].nodes.Count; n++)
                 {
                     var oldNodeId = clip.Groups[i].nodes[n];
-                    if (!nodeIdMap.TryGetValue(oldNodeId, out var newNodeId))
-                        continue;
-                    for (var p = 0; p < nodeVMs.Count; p++)
-                    {
-                        if (nodeVMs[p].ID == newNodeId)
-                        {
-                            groupNodeMaps.Add((groupVM, nodeVMs[p]));
-                            break;
-                        }
-                    }
+                    if (pastedNodes.TryGetValue(oldNodeId, out var member))
+                        groupNodeMaps.Add((groupVM, member));
                 }
             }
 
@@ -122,12 +115,12 @@ namespace Atom.GraphProcessor.Editors
             for (var i = 0; i < clip.Connections.Count; i++)
             {
                 var connectionModel = (GraphConnection)CloneModel(clip.Connections[i]);
-                if (!nodeIdMap.TryGetValue(connectionModel.fromNode, out var newFromId))
+                if (!pastedNodes.TryGetValue(connectionModel.fromNode, out var fromNode))
                     continue;
-                if (!nodeIdMap.TryGetValue(connectionModel.toNode, out var newToId))
+                if (!pastedNodes.TryGetValue(connectionModel.toNode, out var toNode))
                     continue;
-                connectionModel.fromNode = newFromId;
-                connectionModel.toNode = newToId;
+                connectionModel.fromNode = fromNode.ID;
+                connectionModel.toNode = toNode.ID;
                 connectionModel.id = ViewModel.AllocateConnectionId();
                 connectionVMs.Add(connectionModel.CreateProcessor());
             }

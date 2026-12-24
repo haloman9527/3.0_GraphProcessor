@@ -128,7 +128,6 @@ namespace Atom.GraphProcessor.Editors
             Item("另存为…  Ctrl+Shift+S", window.SaveAs);
             Item("重新加载", window.Reload);
             if (window.GraphAsset != null) Item("差异", window.Preview.CompareAsset);
-            Item("布局", () => window.Preview.PreviewEdit("全图布局", new GraphEdit { op = "layout" }));
             menu.AddSeparator("");
             Item("添加节点", window.GraphView.OpenNodeMenu);
             Item("节点库", window.Panels.ToggleLibrary, window.Panels.LibraryVisible);

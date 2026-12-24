@@ -82,7 +82,7 @@ namespace Atom.GraphProcessor
         internal bool HasConsistentPorts(BaseGraphProcessor graph)
         {
             var items = Record.ports;
-            if (InvalidPorts || items == null || items.Count != Ports.Count || items.Count != InPorts.Count + OutPorts.Count) return false;
+            if (InvalidPorts || items == null || items.Count != m_Ports.Count || items.Count != m_InPorts.Count + m_OutPorts.Count) return false;
             int input = 0, output = 0;
             if (!UniquePortIds(items)) return false;
             foreach (var item in items)
@@ -94,9 +94,9 @@ namespace Atom.GraphProcessor
                     port.Capacity == BasePort.Capacity.Single && port.Connections.Count > 1) return false;
                 if (item.direction.IsInput())
                 {
-                    if (input >= InPorts.Count || InPorts[input++] != port) return false;
+                    if (input >= m_InPorts.Count || m_InPorts[input++] != port) return false;
                 }
-                else if (output >= OutPorts.Count || OutPorts[output++] != port) return false;
+                else if (output >= m_OutPorts.Count || m_OutPorts[output++] != port) return false;
             }
             return true;
         }

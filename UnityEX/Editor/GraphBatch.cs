@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using Token = Atom.GraphProcessor.GraphDocumentV3.Token;
 using Newtonsoft.Json.Serialization;
 using UnityEditor;
 using UnityEngine;
@@ -97,13 +98,65 @@ namespace Atom.GraphProcessor.Editors
         public static Item Import(string templatePath, string destination, string json)
             => EditAsset(templatePath, destination, null, false, json ?? throw new ArgumentNullException(nameof(json)));
 
+        // Newtonsoft 默认允许忽略大小写匹配。文档结构严格按契约匹配，参数字典由节点声明校验。
+        private static void CheckNames(JToken token, Type type, IContractResolver resolver)
+        {
+            if (token is JObject obj && resolver.ResolveContract(type) is JsonObjectContract contract)
+            {
+                foreach (var field in obj.Properties())
+                {
+                    var property = contract.Properties.GetProperty(field.Name, StringComparison.Ordinal);
+                    if (property == null || property.Ignored || !property.Writable)
+                        throw new FormatException($"未知字段 {field.Path}。");
+                    CheckNames(field.Value, property.PropertyType, resolver);
+                }
+            }
+            else if (token is JArray array && resolver.ResolveContract(type) is JsonArrayContract list)
+                foreach (var value in array) CheckNames(value, list.CollectionItemType, resolver);
+        }
+
+        // 按实际编码结果递归核对，覆盖向量、曲线及业务自定义转换器。允许整数表示浮点值。
+        private static void CheckParameter(JToken input, JToken encoded, string path)
+        {
+            if (input is JObject obj && encoded is JObject result)
+            {
+                foreach (var property in result.Properties())
+                {
+                    if (!obj.TryGetValue(property.Name, StringComparison.Ordinal, out var value))
+                        throw new FormatException($"缺少字段 {path}.{property.Name}。");
+                    CheckParameter(value, property.Value, path + "." + property.Name);
+                }
+                if (obj.Count == result.Count) return;
+            }
+            else if (input is JArray items && encoded is JArray values && items.Count == values.Count)
+            {
+                for (int i = 0; i < items.Count; i++) CheckParameter(items[i], values[i], $"{path}[{i}]");
+                return;
+            }
+            else if (encoded.Type == JTokenType.Float && input.Type is JTokenType.Integer or JTokenType.Float)
+            {
+                double number = encoded.Value<double>();
+                if (!double.IsNaN(number) && !double.IsInfinity(number) &&
+                    (((JValue)encoded).Value is float ? input.Value<float>() == (float)number : input.Value<double>() == number)) return;
+            }
+            else if (input.Type == encoded.Type && JToken.DeepEquals(input, encoded)) return;
+            throw new FormatException($"参数 {path} 类型错误、数值无效或读回值发生变化。");
+        }
+
         private static BaseGraphProcessor Decode(string json, BaseGraphProcessor template)
         {
             using var reader = new JsonTextReader(new StringReader(json)) { DateParseHandling = DateParseHandling.None };
             var token = JObject.Load(reader, new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
             if (reader.Read()) throw new FormatException("图文档之后存在额外数据。");
+            GraphDocumentV3.CheckInput<JToken>(token, (o, key) => o[key], v => v?.Type switch
+            {
+                null => Token.Missing, JTokenType.Object => Token.Object, JTokenType.Array => Token.Array,
+                JTokenType.String => Token.String, JTokenType.Integer => Token.Integer, JTokenType.Float => Token.Number,
+                JTokenType.Boolean => Token.Boolean, _ => Token.Null
+            }, v => v.Children());
             var serializer = JsonSerializer.Create(Settings);
             serializer.NullValueHandling = NullValueHandling.Include;
+            CheckNames(token, typeof(GraphDocumentV3), serializer.ContractResolver);
             var doc = token.ToObject<GraphDocumentV3>(serializer);
             // 仅按当前图已注册的字段类型还原复杂参数。标量继续由参数的有界转换规则校验。
             foreach (var node in doc.nodes ?? throw new FormatException("缺少节点列表。"))
@@ -113,15 +166,18 @@ namespace Atom.GraphProcessor.Editors
                 foreach (var key in node.parameters.Keys.ToArray())
                 {
                     if (!(node.parameters[key] is JToken raw)) continue;
-                    var type = definition?.Find(key)?.ValueType;
+                    var type = definition?.FindDocumentField(key)?.ValueType;
                     if (type == null || type == typeof(object) || type.IsPrimitive || type == typeof(string) || typeof(UnityEngine.Object).IsAssignableFrom(type))
                         throw new FormatException($"参数 {node.type}.{key} 不接受复杂值。");
-                    node.parameters[key] = raw.ToObject(type, serializer);
+                    var decoded = raw.ToObject(type, serializer);
+                    if (decoded == null) throw new FormatException($"参数 {node.type}.{key} 无法还原。");
+                    CheckParameter(raw, JToken.FromObject(decoded, serializer), $"#{node.id}.{key}");
+                    node.parameters[key] = decoded;
                 }
             }
-            var readerAdapter = GraphCapabilities.Get<IGraphDocumentReader>(template);
-            if (readerAdapter != null) return readerAdapter.Read(doc, template.NodeDefinitions);
-            throw new NotSupportedException("当前图没有 v3 交换适配器。");
+            var imported = doc.Build(template.NodeDefinitions, template.ModelType);
+            if (imported.GetType() != template.GetType()) throw new FormatException("导入图与目标处理器类型不一致。");
+            return imported;
         }
 
         private static Item EditAsset(string path, string destination, IReadOnlyList<GraphEdit> edits, bool preview, string document = null)
@@ -166,23 +222,18 @@ namespace Atom.GraphProcessor.Editors
                 item.failedIndex = result.FailedIndex ?? -1;
                 if (result.Graph == null) return item;
                 var model = result.Graph.Model;
-                // 只为没有指定位置的新增节点提供默认位置，保留插入中点和布局结果。
+                // 只为没有指定位置的新增节点提供默认位置，保留插入中点和显式坐标。
                 var unplaced = new HashSet<long>();
                 foreach (var edit in edits)
                 {
                     if (edit.op == "add" && !edit.x.HasValue) unplaced.Add(GraphTransaction.ParseId(edit.id));
-                    else if (edit.op == "layout")
-                    {
-                        if (edit.ids == null) unplaced.Clear();
-                        else unplaced.ExceptWith(edit.ids.Select(GraphTransaction.ParseId));
-                    }
                     else if (edit.id != null && (edit.x.HasValue || edit.op == "remove")) unplaced.Remove(GraphTransaction.ParseId(edit.id));
                 }
                 int x = 0, y = 0;
                 foreach (var node in model.nodes) if (!unplaced.Contains(node.id)) x = Math.Max(x, node.position.x);
                 foreach (var node in model.nodes)
                     if (unplaced.Contains(node.id)) { node.position = new InternalVector2Int(checked(x + 280), y); y += 160; }
-                item.diff = GraphDiff.Between(before, GraphWorkflow.Inspect(result.Graph));
+                item.diff = GraphDiff.Between(before, GraphWorkflow.Inspect(result.Graph), useDisplayRules: false);
                 if (preview) { item.ok = true; return item; }
                 WriteCopy(source, result.Graph, destination, item);
             }
@@ -196,7 +247,9 @@ namespace Atom.GraphProcessor.Editors
             var copy = UnityEngine.Object.Instantiate(source);
             try
             {
-                ((IGraphAsset)copy).SaveGraph(model);
+                var asset = (IGraphAsset)copy;
+                asset.SaveGraph(model);
+                graph.ValidateSnapshot(asset.LoadGraph());
                 // 在独立临时路径写入，移动时由 AssetDatabase 再次检查目标冲突。
                 var temp = "Assets/AtomGraph_" + Guid.NewGuid().ToString("N") + ".asset";
                 try
@@ -204,6 +257,8 @@ namespace Atom.GraphProcessor.Editors
                     AssetDatabase.CreateAsset(copy, temp);
                     if (AssetDatabase.GetAssetPath(copy) != temp) throw new IOException("创建临时资产失败。");
                     AssetDatabase.SaveAssetIfDirty(copy);
+                    if (EditorUtility.IsDirty(copy)) throw new IOException("临时资产尚未写入完成。");
+                    graph.ValidateSnapshot(asset.LoadGraph());
                     var error = AssetDatabase.MoveAsset(temp, destination);
                     if (!string.IsNullOrEmpty(error)) throw new IOException(error);
                     item.savedAsset = destination;
@@ -266,7 +321,7 @@ namespace Atom.GraphProcessor.Editors
                     GraphAssetDiagnostics.CheckSavedReferences(source, item.report);
                 }
                 else item.report = graph.Validate();
-                bool supportsExchange = item.kind != null && GraphCapabilities.Get<IGraphDocumentReader>(graph) != null;
+                bool supportsExchange = item.kind != null && GraphCapabilities.Get<IGraphDocumentReader>(graph)?.DataType == graph.ModelType;
                 if (supportsExchange && source is ScriptableObject) commands.Add("import");
                 if (supportsExchange && item.report.IsValid) commands.Add("export");
                 if (graph is IGraphOperations declared) commands.AddRange(declared.Operations);

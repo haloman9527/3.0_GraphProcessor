@@ -15,6 +15,23 @@ namespace Atom.GraphProcessor
             Kind = kind;
         }
 
+        // 注册表可能被多张图共用，第一次装配后不再改变已发布的规则。
+        public bool IsFrozen { get; private set; }
+        internal void Freeze()
+        {
+            if (IsFrozen) return;
+            IsFrozen = true;
+            Features.Freeze();
+            Converters.Freeze();
+            Formats.Freeze();
+            Rules.Freeze();
+        }
+
+        private void EnsureMutable()
+        {
+            if (IsFrozen) throw new InvalidOperationException("节点注册表已冻结，请在创建图之前完成声明。");
+        }
+
         public sealed class Definition
         {
             public string Key { get; internal set; }
@@ -27,10 +44,19 @@ namespace Atom.GraphProcessor
                 var model = Create();
                 try
                 {
+                    foreach (var name in DocumentFields.Keys)
+                        if (!record.parameters.ContainsKey(name)) throw new FormatException($"缺少必填参数 {name}。");
                     foreach (var field in record.parameters)
                     {
-                        if (!Parameters.TryGetValue(field.Key, out var parameter)) throw new FormatException($"参数 {field.Key} 未注册。");
+                        if (!DocumentFields.TryGetValue(field.Key, out var parameter)) throw new FormatException($"参数 {field.Key} 未注册。");
                         parameter.Set(model, GraphRuntimeUtil.CloneValue(field.Value));
+                    }
+                    // 所有 setter 执行完毕后核对读回值，防止后写入的属性改动先前字段。
+                    foreach (var field in record.parameters)
+                    {
+                        var parameter = DocumentFields[field.Key];
+                        if (!GraphRuntimeUtil.SameValue(parameter.Normalize(field.Value), parameter.Read(model)))
+                            throw new FormatException($"参数 {field.Key} 写入后发生变化。");
                     }
                 }
                 catch (Exception e) { throw new FormatException($"#{record.id} {Key} 读取失败，{e.Message}", e); }
@@ -41,13 +67,34 @@ namespace Atom.GraphProcessor
                 if (model is INativeAssetNode) throw new NotSupportedException("交换文档无法表示节点的资产引用，请保存原生图资产。");
                 record.type = Key;
                 if (Version > 1) record.nodeVersion = Version;
-                foreach (var p in Parameters.Values) record.parameters.Add(p.Name, GraphRuntimeUtil.CloneValue(p.Read(model)));
+                foreach (var p in DocumentFields.Values) record.parameters.Add(p.Name, GraphRuntimeUtil.CloneValue(p.Read(model)));
+                var restored = Decode(record);
+                foreach (var field in GraphRuntimeUtil.BusinessFields(ModelType))
+                    if (!GraphRuntimeUtil.SameValue(field.GetValue(model), field.GetValue(restored)))
+                        throw new NotSupportedException($"节点 #{record.id} {Key}.{field.Name} 无法完整往返，请注册保存字段或使用原生资产。");
+            }
+
+            internal void ValidateParameters(GraphNode record, GraphValidationResult result)
+            {
+                foreach (var field in DocumentFields.Values)
+                {
+                    if (field.Editor.Validate == null && field.ValueType != typeof(float) &&
+                        field.ValueType != typeof(double) && field.ValueType != typeof(string)) continue;
+                    try { field.Normalize(field.Read(record.data)); }
+                    catch (Exception ex)
+                    {
+                        result.Add($"[InvalidParameter] 节点 #{record.id} 参数 {field.Name} 无效，{ex.GetBaseException().Message}", record.id, field.Name);
+                    }
+                }
             }
 
             internal bool Conditional;
             public bool HasInputConditions { get; internal set; }
             public Type ModelType { get; internal set; }
             public Func<GraphNodeData> Create { get; internal set; }
+            internal readonly HashSet<string> EditableMembers = new HashSet<string>(StringComparer.Ordinal);
+            internal IReadOnlyDictionary<string,Parameter> DocumentFields { get; set; }
+            public Parameter FindDocumentField(string name) => name != null && DocumentFields.TryGetValue(name, out var field) ? field : null;
             public IReadOnlyDictionary<string,Parameter> Parameters { get; internal set; }
             public NodePresentation Presentation { get; internal set; }
             public IReadOnlyList<NodePortDefinition> Ports { get; internal set; } = Array.Empty<NodePortDefinition>();
@@ -65,6 +112,7 @@ namespace Atom.GraphProcessor
             public string Name { get; private set; }
             public PropertyDescriptor Editor { get; private set; } = PropertyDescriptor.Default;
             public string MemberName { get; internal set; }
+            internal string BackingField { get; set; }
             public string Label { get; private set; }
             public Type ValueType { get; private set; }
             public Type ModelType { get; private set; }
@@ -87,6 +135,9 @@ namespace Atom.GraphProcessor
             }
 
             public void Set(GraphNodeData model, object value) => write(model, Normalize(value));
+
+            // 仅供历史命令恢复已捕获的原始值。旧值可能违反更新后的约束。
+            internal void Restore(GraphNodeData model, object value) => write(model, value);
 
             public object Normalize(object value)
             {
@@ -121,6 +172,7 @@ namespace Atom.GraphProcessor
 
         public GraphNodeRegistry Define<T>(Action<NodeBuilder<T>> define) where T : GraphNodeData, new()
         {
+            EnsureMutable();
             if (define == null) throw new ArgumentNullException(nameof(define));
             var builder = new NodeBuilder<T>();
             define(builder);
@@ -129,6 +181,7 @@ namespace Atom.GraphProcessor
 
         public GraphNodeRegistry Register<TDefinition>() where TDefinition : NodeDefinition, new()
         {
+            EnsureMutable();
             new TDefinition().Install(this);
             return this;
         }
@@ -136,6 +189,7 @@ namespace Atom.GraphProcessor
         // 仅扫描宿主指定的定义集合。先在临时注册表检查冲突，全部成功后再合并。
         public GraphNodeRegistry Discover<TFamily>()
         {
+            EnsureMutable();
             var pending = new GraphNodeRegistry();
             foreach (var type in TypesCache.GetTypesDerivedFrom<NodeDefinition>()
                 .Where(t => !t.IsAbstract && !t.ContainsGenericParameters && typeof(TFamily).IsAssignableFrom(t))
@@ -157,6 +211,7 @@ namespace Atom.GraphProcessor
             }
             var entry = new Definition { Key = key, ModelType = typeof(T),
                 Parameters = new System.Collections.ObjectModel.ReadOnlyDictionary<string,Parameter>(fields) };
+            foreach (var p in fields.Values) entry.EditableMembers.Add(p.MemberName ?? p.Name);
             entry.Create = () => new T();
             entry.Presentation = presentation;
             entry.Ports = ports;
@@ -172,6 +227,7 @@ namespace Atom.GraphProcessor
 
         private GraphNodeRegistry Add(Definition entry)
         {
+            EnsureMutable();
             Check(entry);
             byKey.Add(entry.Key, entry);
             byType.Add(entry.ModelType, entry);

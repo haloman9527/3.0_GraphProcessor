@@ -66,7 +66,7 @@ namespace Atom.GraphProcessor
                     if (!SameValue(list[i], other[i], seen)) return false;
                 return true;
             }
-            foreach (var field in GetAllFields(type))
+            foreach (var field in BusinessFields(type))
                 if (!SameValue(field.GetValue(left), field.GetValue(right), seen)) return false;
             return true;
         }
@@ -201,6 +201,18 @@ namespace Atom.GraphProcessor
         }
 
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, FieldInfo[]> FieldCache = new System.Collections.Concurrent.ConcurrentDictionary<Type, FieldInfo[]>();
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, FieldInfo[]> BusinessCache = new System.Collections.Concurrent.ConcurrentDictionary<Type, FieldInfo[]>();
+        internal static FieldInfo[] BusinessFields(Type type) => BusinessCache.GetOrAdd(type,
+            t => Array.FindAll(GetAllFields(t), f => !f.IsDefined(typeof(NonSerializedAttribute), false)));
+        internal static bool SameBusinessData(object left, object right)
+        {
+            if (ReferenceEquals(left, right)) return true;
+            if (left == null || right == null || left.GetType() != right.GetType()) return false;
+            foreach (var field in BusinessFields(left.GetType()))
+                if (!SameValue(field.GetValue(left), field.GetValue(right))) return false;
+            return true;
+        }
+        internal static bool HasInstanceFields(Type type) => BusinessFields(type).Length != 0;
         private static FieldInfo[] GetAllFields(Type type) => FieldCache.GetOrAdd(type, CollectFields);
 
         private static FieldInfo[] CollectFields(Type type)

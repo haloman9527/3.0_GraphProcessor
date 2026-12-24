@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
 
 namespace Atom.GraphProcessor
@@ -11,47 +10,30 @@ namespace Atom.GraphProcessor
             bool edge = e.from != null || e.to != null || e.fromPort != null || e.toPort != null;
             bool position = e.x.HasValue || e.y.HasValue;
             if (e.op != "insert" && (e.input != null || e.output != null)) throw new ArgumentException("只有 insert 可以指定中间端口。");
-            if (e.op != "layout" && e.op != "setMany" && e.ids != null) throw new ArgumentException("此操作不接受 ids。");
-            if (e.op == "replace")
-            {
-                if (edge || position || e.HasValue || e.parameter != null) throw new ArgumentException("replace 仅接受 id 和 type。");
-                Replace(e, report);
-                return true;
-            }
-            if (e.op != "layout" && e.op != "setMany" && e.op != "insert") return false;
+            if (e.op != "setMany" && e.ids != null) throw new ArgumentException("此操作不接受 ids。");
+            if (e.op != "setMany" && e.op != "insert") return false;
             if (e.expanded == null)
             {
                 if (e.op == "insert") e.expanded = Split(e, report);
                 else
                 {
                     if (edge || position || e.id != null || e.type != null) throw new ArgumentException("批量操作请使用 ids。");
-                    if (e.ids != null && (e.ids.Length == 0 || e.ids.Distinct().Count() != e.ids.Length)) throw new ArgumentException("ids 不能为空或重复。");
-                    if (e.ids != null)
-                        foreach (var key in e.ids)
-                            if (!graph.Nodes.ContainsKey(GraphTransaction.ParseId(key))) { report.Error("MissingNode", "所选节点不存在。", key); return true; }
-                    if (e.op == "layout")
+                    if (e.ids == null || string.IsNullOrEmpty(e.parameter) || !e.HasValue) throw new ArgumentException("setMany 需要 ids、parameter 和 value。");
+                    if (e.ids.Length == 0 || e.ids.Distinct().Count() != e.ids.Length) throw new ArgumentException("ids 不能为空或重复。");
+                    Type common = null;
+                    foreach (var key in e.ids)
                     {
-                        if (e.HasValue || e.parameter != null) throw new ArgumentException("layout 仅接受可选的 ids。");
-                        e.expanded = GraphLayout.Arrange(graph, e.ids?.Select(GraphTransaction.ParseId), e.layoutSizes);
-                        e.layoutSizes = null;
+                        if (!graph.Nodes.TryGetValue(GraphTransaction.ParseId(key), out var node))
+                        { report.Error("MissingNode", "所选节点不存在。", key); return true; }
+                        var field = (node.Definition ?? registry?.Find(node.ModelType))?.Find(e.parameter);
+                        if (field == null) { report.Error("UnknownParameter", $"参数 {e.parameter} 不可写。", key); return true; }
+                        if (common != null && field.ValueType != common) { report.Error("ParameterTypeMismatch", $"参数 {e.parameter} 类型不一致。", key); return true; }
+                        common = field.ValueType;
+                        try { field.Normalize(e.value); }
+                        catch (Exception ex) when (ex is ArgumentException || ex is OverflowException)
+                        { report.Error("InvalidEdit", ex.Message, key); return true; }
                     }
-                    else
-                    {
-                        if (e.ids == null || string.IsNullOrEmpty(e.parameter) || !e.HasValue) throw new ArgumentException("setMany 需要 ids、parameter 和 value。");
-                        Type common = null;
-                        foreach (var key in e.ids)
-                        {
-                            var node = graph.Nodes[GraphTransaction.ParseId(key)];
-                            var field = (node.Definition ?? registry?.Find(node.ModelType))?.Find(e.parameter);
-                            if (field == null) { report.Error("UnknownParameter", $"参数 {e.parameter} 不可写。", key); return true; }
-                            if (common != null && field.ValueType != common) { report.Error("ParameterTypeMismatch", $"参数 {e.parameter} 类型不一致。", key); return true; }
-                            common = field.ValueType;
-                            try { field.Normalize(e.value); }
-                            catch (Exception ex) when (ex is ArgumentException || ex is OverflowException)
-                            { report.Error("InvalidEdit", ex.Message, key); return true; }
-                        }
-                        e.expanded = e.ids.Select(key => new GraphEdit { op = "set", id = key, parameter = e.parameter, value = e.value }).ToArray();
-                    }
+                    e.expanded = e.ids.Select(key => new GraphEdit { op = "set", id = key, parameter = e.parameter, value = e.value }).ToArray();
                 }
             }
             if (!report.IsValid) return true;
@@ -88,55 +70,6 @@ namespace Atom.GraphProcessor
                 new GraphEdit { op = "connect", from = e.from, fromPort = e.fromPort, to = e.id, toPort = e.input, insertion = (index, raw, fromIndex, 0) },
                 new GraphEdit { op = "connect", from = e.id, fromPort = e.output, to = e.to, toPort = e.toPort, insertion = (index + 1, raw + 1, 0, toIndex) }
             };
-        }
-
-        private void Replace(GraphEdit e, GraphReport report)
-        {
-            var id = GraphTransaction.ParseId(e.id);
-            if (!graph.Nodes.TryGetValue(id, out var old)) { report.Error("MissingNode", "待替换节点不存在。", e.id); return; }
-            var entry = registry?.Find(e.type);
-            if (entry == null) { report.Error("UnknownNode", "目标类型未注册。", e.id); return; }
-            if (registry.Find(old.ModelType) == null) { report.Error("UnknownNode", "原节点未注册。", e.id); return; }
-            if (entry.ModelType == old.ModelType) throw new ArgumentException("请选择不同的节点类型。");
-            var plan = GraphReplacementService.Analyze(old, e.type, e.replacementPorts, e.replacementParameters);
-            if (plan.KeptLinks != plan.LinkCount && !e.confirmLoss)
-            { report.Error("MissingPort", "部分连线无法自动映射，请先确认映射。", e.id, plan.Ports.First(p => p.Value == null).Key); return; }
-            if (plan.HasLoss && e.replacementParameters != null && !e.confirmLoss)
-                throw new ArgumentException("参数映射发生变化，请重新确认。");
-            var replacement = e.preparedNode ??= plan.Sample;
-            var links = graph.Connections.Where(c => c.FromNodeID == id || c.ToNodeID == id).ToArray();
-            string From(BaseConnectionProcessor edge) => edge.FromNodeID == id ? plan.Ports[edge.FromPortName] : edge.FromPortName;
-            string To(BaseConnectionProcessor edge) => edge.ToNodeID == id ? plan.Ports[edge.ToPortName] : edge.ToPortName;
-            // 先删除明确放弃的边，确保剩余边的恢复索引不包含空位。
-            foreach (var link in links) if (From(link) == null || To(link) == null) Disconnect(link);
-            links = links.Where(c => c.Owner == graph).ToArray();
-            var index = old.Index;
-            graph.Groups.NodeGroupMap.TryGetValue(id, out var group);
-            var member = group?.Model.nodes.IndexOf(id) ?? -1;
-            // 记录断开时的索引，按逆序插回，保留边模型、分组和遍历顺序。
-            var removed = new Stack<Action>();
-            foreach (var link in links)
-            {
-                string beforeFrom = link.FromPortName, beforeTo = link.ToPortName;
-                string afterFrom = From(link), afterTo = To(link);
-                removed.Push(Detach(link));
-                Record(() => { link.Model.fromPort = beforeFrom; link.Model.toPort = beforeTo; });
-                link.Model.fromPort = afterFrom;
-                link.Model.toPort = afterTo;
-            }
-            Record(() =>
-            {
-                if (graph.Nodes.TryGetValue(id, out var active) && active == replacement) graph.RemoveNode(replacement);
-                if (!graph.Nodes.ContainsKey(id)) graph.InsertNode(old, index);
-                if (member >= 0) graph.Groups.InsertNode(group, old, member);
-            });
-            graph.RemoveNode(old);
-            graph.InsertNode(replacement, index);
-            if (member >= 0) graph.Groups.InsertNode(group, replacement, member);
-            foreach (var restore in removed) restore();
-            foreach (var link in links)
-                if (!graph.CanConnect(link.FromPort, link.ToPort, out var reason))
-                { report.Error("InvalidConnection", reason, e.id, link.FromNodeID == id ? link.FromPortName : link.ToPortName); return; }
         }
     }
 }

@@ -27,6 +27,13 @@ namespace Atom.GraphProcessor
             return policy == null || policy.SupportsVariables && (!write || policy.SupportsVariableWrites);
         }
 
+        internal static void RequireAccepted(BaseGraphProcessor graph, GraphNodeData model)
+        {
+            var rule = Rule(graph, model);
+            if (rule != null && !rule.Accepts(graph, model))
+                throw new InvalidOperationException($"[NodeRejected] {model.GetType().Name} 的参数不符合当前图的节点约束。");
+        }
+
         public static bool Accepts(BaseGraphProcessor graph, GraphNodeData model)
         {
             if (graph == null || model == null) return false;

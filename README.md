@@ -12,10 +12,10 @@
 
 ## 按图注册能力
 
-在图处理器首次加载前，通过 GraphNodeRegistry.Configure 配置独立的 GraphFeatures。Use<T> 以服务契约为键，可通过 requires 指定前置依赖、通过 conflicts 声明互斥服务。重复、缺失及双向冲突在注册时拒绝。注册表共享的服务应无文档状态。每个文档自己的状态由工厂生成。图处理器首次使用后能力表冻结，节点声明、诊断和交换格式沿用各自原有的注册规则。
+在图处理器首次加载前，通过 GraphNodeRegistry.Configure 配置独立的 GraphFeatures。Use<T> 以服务契约为键，可通过 requires 指定前置依赖、通过 conflicts 声明互斥服务。重复、缺失及双向冲突在注册时拒绝。注册表共享的服务应无文档状态。每个文档自己的状态由工厂生成。首次创建处理器时统一冻结节点声明、能力、诊断、交换格式和本地端口转换配置。需要修改配置时请创建新的注册表。
 
 ~~~csharp
-var registry = new GraphNodeRegistry().Register<RelationNodeDefinition>()
+var registry = new GraphNodeRegistry("relation").Register<RelationNodeDefinition>()
     .Configure(f => f.Use<IGraphVariablePolicy>(new BlackboardAccess(false))
         .Use<IGraphDocumentReader>(new GraphDocumentReader<RelationGraph>()));
 ~~~
@@ -101,7 +101,7 @@ node.Input("启用限幅", n => n.useLimit, "启用限幅")
 
 ## 端口类型与转换
 
-在创建图处理器之前配置图类型持有的 `GraphNodeRegistry.Converters`。每个注册表共享一套规则。跨图通用规则可以在启动时注册到 `PortConverterRegistry.Global`。打开图之后请保持注册表稳定，不要在求值中修改规则。
+在创建图处理器之前配置图类型持有的 `GraphNodeRegistry.Converters`。每个注册表共享一套规则。跨图通用规则可以在启动时注册到 `PortConverterRegistry.Global`。创建首张图后全局规则冻结，后续图类型的专属规则请在各自的注册表上配置。
 
 ```csharp
 // 在技能图注册表的初始化方法中注册一次
@@ -160,7 +160,7 @@ rules.RegisterExplicit<GameObject, IDamageable>("combat.damageable.v1", "获取�
 | UnityEX | 窗口、资产生命周期、批处理与内置关系图 |
 | Examples/MathExample | 数学运算、输出、必需输入校验和禁止环路的规则 |
 
-图处理器重写 `NodeDefinitions` 即可使用节点库、检查器、参数编辑、撤销重做和批量编辑。`GraphWorkflow.Inspect` 检查结构，`graph.Validate()` 在结构有效时追加注册的 `GraphValidator` 业务规则。`GraphDiagnostics.Check` 还会运行诊断规则。需要交换 v3 文档时，在 `new GraphNodeRegistry("math")` 中指定稳定的类型标识，Unity 批处理导入需注册 `IGraphDocumentReader`。业务执行命令由 `IGraphOperations` 单独提供。`GraphTransaction.Apply(model, edits, g => g.Validate())` 在独立副本上提交完整批次。窗口、CLI 和 C# 通过 GraphEditCommand 共用 add、remove、move、set、connect、disconnect、layout、insert、replace、setMany。画布一次手势可暂时缺少业务输入。GraphView.Context.Apply(edits) 将完整批次作为单个撤销项，失败回滚后保留原有重做记录。脚本可以用 replay 回放事务和撤销重做。分组和便签仍使用编辑器命令。
+图处理器重写 `NodeDefinitions` 即可使用节点库、检查器、参数编辑、撤销重做和批量编辑。`GraphWorkflow.Inspect` 检查结构，`graph.Validate()` 在结构有效时追加注册的 `GraphValidator` 业务规则。`GraphDiagnostics.Check` 还会运行诊断规则。需要交换 v3 文档时，在 `new GraphNodeRegistry("math")` 中指定稳定的类型标识，导入和导出都需注册 `IGraphDocumentReader`。业务执行命令由 `IGraphOperations` 单独提供。`GraphTransaction.Apply(model, edits, g => g.Validate())` 在独立副本上提交完整批次。窗口、CLI 和 C# 通过 GraphEditCommand 共用 add、remove、move、set、connect、disconnect、insert、setMany。画布一次手势可暂时缺少业务输入。GraphView.Context.Apply(edits) 将完整批次作为单个撤销项，失败回滚后保留原有重做记录。脚本可以用 replay 回放事务和撤销重做。分组和便签仍使用编辑器命令。
 
 在长期运行的无界面宿主中，创建 GraphEditSession 管理文档历史。实时编辑会触发图事件，验证失败时会发送对应的反向变更。需要隔离中间事件时使用 GraphTransaction.Apply，在成功后发布返回的副本。
 
@@ -168,7 +168,7 @@ rules.RegisterExplicit<GameObject, IDamageable>("combat.damageable.v1", "获取�
 
 先构建初始图，再创建 `GraphEditDocument`。活动文档的节点、端口、连线及分组结构通过 `Session.Execute` 修改。独立会话允许在第一次编辑之前装配初始图，清空历史后仍保留写入保护。模型保留公开序列化字段，直接写入原始字段会绕开历史。宿主应在外部修改后调用 `InvalidateHistory()`，结构发生变化时重新加载图。
 
-重绑变量使用 `GraphVariables.Rebind(session, node, variableId)`。只接受类型兼容且符合读写权限的目标。独立 .NET 宿主用 `InternalColor` 表示颜色，四维向量用 `System.Numerics.Vector4`。V3 仍按四个分量和变量类型交换。声明式可变端口使用 `GraphEdit.AddDynamicPort` 和 `GraphEdit.RemoveDynamicPort`，差异报告用 `reorderDynamicPorts` 表示共有端口顺序变化。
+重绑变量使用 `GraphVariables.Rebind(session, node, variableId)`。只接受类型兼容且符合读写权限的目标。独立 .NET 宿主用 `InternalColor` 表示颜色，四维向量用 `System.Numerics.Vector4`。V3 仍按四个分量和变量类型交换。声明式可变端口使用 `GraphEdit.AddDynamicPort` 和 `GraphEdit.RemoveDynamicPort`，差异报告用 `reorderDynamicPorts` 表示共有端口顺序变化，`setPort` 表示端口定义或标签变化，`addInstancePort` 和 `removeInstancePort` 表示实例端口增删。
 
 组合命令在失败时反向补偿已完成的操作，宿主自定义命令负责自行恢复失败步骤的内部修改。回滚、撤销或重做失败时检查 `Session.IsFaulted` 和 `FaultReason`。此时保存与继续编辑均被阻止，保留原资产，关闭工作副本后重新加载上次保存的版本。未保存的内容不会自动恢复。
 
@@ -238,8 +238,17 @@ rules.RegisterExplicit<GameObject, IDamageable>("combat.damageable.v1", "获取�
 - Unity 画布使用资产 GUID 和局部 ID 在 SessionState 中记录平移和缩放。关闭编辑器后恢复资产的初始视口。V3 继续交换初始视口数据。
 - 运行时默认保留业务取值异常。将 GraphEvaluationContext.CaptureProviderErrors 设为 true 后，TryRead 返回 false 并通过 LastError 提供原因。已移除的端口不再参与预览。根图同 ID 的新节点从独立状态开始，子图按调用路径延续采样。
 
+## 业务字段与文档完整性
+
+- 在外部节点声明中用 `.Property(n => n.amount)` 注册编辑参数，用 `.Persist(n => n.extra, "extra")` 仅注册持久化字段。后者不提供检查器参数或脚本 set 入口。自定义属性可用 `.Property(n => n.Amount, backingField: nameof(MyNode.storage))` 声明同类型的底层字段，避免差异重复。导入后会核对属性读回值。嵌套和顶层的 [NonSerialized] 字段都不参与持久化比较。
+- CLI 与 Unity 导入会在反序列化前检查必填结构、坐标、分量、端口和布尔标记。文档必须提供声明的全部参数，零值和 false 仍然有效。缺字段的旧文件应从完整原始资产重新导出。导出时试读每个节点，无法还原的业务字段会阻止导出。
+- 差异报告新增 setGraphData、setNodeData、setConnectionData，parameter 标识字段，节点或连线使用各自的 id。通过 GraphFeatures.Use<GraphFieldComparison> 注册展示比较规则，scope 分为 graph、node、connection 和 parameter。返回 true 视为相同，false 视为变化，null 使用默认深比较。规则仅用于展示。编辑预览、应用前检查和保存验证均使用实际值。预览与校验副本必须和工作图共用同一份节点注册表。请使用当前进程内的两份 Inspect 报告比较，序列化后的报告不保留内部业务快照。
+- 保存快照对照图、节点和连线的业务内容及编辑信息，写入前再次检查资产接收的模型。原位写入失败时尝试恢复内存副本，Unity 资产写入本身不保证磁盘事务原子性。
+
 ## 编辑会话与属性撤销
 
+- 有业务字段的 GraphData 需要显式注册图级编解码器。GraphDocumentReader<T> 接受编码和解码函数，在 V3 的 graphData 字符串中保存载荷。以 FlowGraph 为例，入口 ID 以十进制字符串保存。无业务字段的图可以省略载荷。缺失编解码器、往返结果不一致或处理器注册表不匹配时拒绝交换，原生资产格式保持不变。
+- 节点规则的 accepts 在创建、参数修改和保存时都必须成立。修复旧值可用预览和严格事务，提交后的图必须通过检查。GraphValidator 与显式事务校验回调接收独立副本。使用自定义构造参数的处理器需重写 CreatePreviewProcessor。回调不得通过闭包写入外部对象或修改引用的 Unity 资源。
 - 通过 GraphEdit 的 set、setMany 提交列表、字典和嵌套对象时，命令冻结输入，每个目标节点独立持有副本。图报告及 v3 内存文档也保存参数快照。UnityEngine.Object 保留资源引用。直接写入模型字段仍会绕过会话。
 - GraphEdit.value 已由字段改为属性，依赖反射读取字段的调用方需改读属性。显式传入 null 可清空允许为空的引用参数，省略 value 不会清空参数。脚本的 JSON 操作文件仍限标量和 null。
 - 修改已声明参数的嵌套成员时，先复制父参数再校验并提交。预览默认调用当前处理器接收图模型的公开构造函数。宿主需要注入注册表或其他依赖时，重写 CreatePreviewProcessor，返回使用所传模型副本的同类型处理器。
@@ -269,16 +278,11 @@ session.Redo();
 - 直接给字段赋值不会自动进入历史。若在会话外替换数据，调用 InvalidateHistory 清除旧历史并标记修改。ClearHistory 保留保存状态。默认最多 100 个历史项，0 表示不限制，recordHistory 设为 false 可关闭记录。历史不会写入图资产。
 - Preview 在独立副本上返回 Graph 和 Diff。Execute 默认允许草稿，提交业务批次时传入 `g => g.Validate()`。CLI replay 已复用会话。编辑和撤销重做统一使用 GraphViewContext.Session，每个编辑手势显式提交。
 
-## 布局与安全编辑
+## 安全编辑
 
-- 工具栏「布局」整理全图，多选后右键可只整理选区。按连线分层，环内节点同列，同层按数字 ID 排列。以选区最小坐标为起点。列距取该列最宽节点加 60，至少 300。行距取上一节点高度加 40，至少 180。未提供尺寸时采用最小间距。只整理选区时不会移动选区外节点。
 - 右键普通连线，选择「在线上插入」和一组输入、输出端口。新节点位于两端中点，原分支次序保留。自定义连线的拆分规则由业务层处理。
-- 右键节点选择「替换节点…」，可搜索、收藏和筛选候选。悬停时在原位预览，绿线表示保留，黄线表示待映射，红色虚线表示无兼容目标。Esc 取消。
-- 替换保留 ID、位置和分组。已连接端口依次按稳定 ID、显示名和唯一兼容目标匹配，检查方向、执行或数据类型、容量和条件。参数按相同注册名和类型匹配。未注册字段需要业务迁移。兼容性标记仅覆盖已连接端口及注册参数，最终提交前还会在独立副本上校验。
-- 部分兼容时手动选择目标端口及注册参数，确认后才会舍弃未匹配项。映射以端口为单位，同一端口的多条线一起保留或断开。不兼容候选默认隐藏。每次应用只占一步历史。
-- 无界面宿主可用 `GraphReplacementService.Analyze(source, typeKey, ports, parameters)` 分析，传入的映射值为 null 时表示明确放弃。通过 `plan.BuildEdit()` 生成命令，有损计划需显式传入 `confirmLoss: true`，再交给编辑会话预演和执行。
-- 检查器只在单选时显示属性。多选只列出选中项，保留移动、分组、删除和选区布局。脚本仍可通过 setMany 批量修改。上述布局、替换与插入先在副本上预览，按 Esc 取消，应用后一次撤销。预览期间节点、注册参数、位置或连线变化会阻止旧预览提交。
-- 工具栏「差异」比较关联资产和当前画布。GraphDiff.Between 接收两份 GraphWorkflow.Inspect 快照。范围包括节点 ID 和类型、注册参数、坐标、连线与顺序，排除分组、便签、背景和其他自定义数据。差异用于审阅，不能作为命令数组回放。
+- 检查器只在单选时显示属性。多选只列出选中项，保留移动、分组和删除。脚本仍可通过 setMany 批量修改。插入节点先在副本上预览，按 Esc 取消，应用后一次撤销。预览期间节点、注册参数、位置或连线变化会阻止旧预览提交。
+- 工具栏「差异」比较关联资产和当前画布。GraphDiff.Between 接收两份 GraphWorkflow.Inspect 快照。范围包括节点 ID 和类型、注册参数、坐标、连线与顺序，还包括黑板、分组、便签、图级业务字段、节点额外字段和自定义连线数据。传入 `layout: false` 忽略坐标、分组和便签。视口不参与比较。差异用于审阅，不能作为命令数组回放。
 
 ## 编辑器图标
 

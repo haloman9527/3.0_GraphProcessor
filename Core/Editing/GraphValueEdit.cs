@@ -89,19 +89,19 @@ namespace Atom.GraphProcessor
             var parent = chain.Length > 1 ? definition?.FindMember(chain[0].Name) : null;
             if (parent != null)
             {
-                void WriteNested(T value)
+                void WriteNested(T value, bool restoring)
                 {
                     var copy = GraphRuntimeUtil.CloneValue(parent.Read(model)) ??
                         throw new InvalidOperationException($"成员 {chain[0].Name} 为空。");
                     Write(copy, 1, value);
-                    node.SetParameter(parent, copy);
+                    node.ApplyParameter(parent, copy, restoring);
                 }
                 return new ValueCommand<T>(this, model, parent.Name, Read, WriteNested, snapshot);
             }
             var parameter = definition?.FindMember(name);
             if (parameter != null && parameter.ValueType == typeof(T))
-                return new ValueCommand<T>(this, model, parameter.Name, () => (T)parameter.Read(model), v => node.SetParameter(parameter, v), snapshot);
-            return new ValueCommand<T>(this, model, name, Read, v => { Write(model, 0, v); node.OnParameterChanged(name); }, snapshot);
+                return new ValueCommand<T>(this, model, parameter.Name, () => (T)parameter.Read(model), (v, restoring) => node.ApplyParameter(parameter, v, restoring), snapshot);
+            return new ValueCommand<T>(this, model, name, Read, (v, _) => { Write(model, 0, v); node.OnParameterChanged(name); }, snapshot);
         }
 
         public CommandResult SetValue<TNode,T>(TNode model, Expression<Func<TNode,T>> select, T value, IValueSnapshot<T> snapshot = null)
@@ -115,14 +115,14 @@ namespace Atom.GraphProcessor
             GraphVariable ResolveVariable() => GraphVariables.Find(Graph, id) ?? throw new ArgumentException("变量已移除。");
             // 撤销改名或修改属性后，变量实例可能已替换。始终按稳定 ID 解析。
             return new ValueCommand<object>(this, null, "修改变量 · " + ResolveVariable().name,
-                () => ResolveVariable().Value, value => ResolveVariable().Value = value, null, id).Begin();
+                () => ResolveVariable().Value, (value, _) => ResolveVariable().Value = value, null, id).Begin();
         }
 
         public IGraphValueEdit<object> BeginParameterEdit(BaseNodeProcessor node, string name)
         {
             if (Resolve(node.Model) != node) throw new ArgumentException("目标处理器已失效。");
             var p = (node.Definition ?? Graph.NodeDefinitions?.Find(node.ModelType))?.Find(name) ?? throw new ArgumentException("参数未注册。");
-            return new ValueCommand<object>(this, node.Model, name, () => p.Read(node.Model), v => node.SetParameter(p, v), null).Begin();
+            return new ValueCommand<object>(this, node.Model, name, () => p.Read(node.Model), (v, restoring) => node.ApplyParameter(p, v, restoring), null).Begin();
         }
 
         // 修改的是独立副本。回调结束后只保留集合前后值，不保留调用方或控件。
@@ -141,7 +141,7 @@ namespace Atom.GraphProcessor
             public override BaseGraphProcessor Target => owner.Graph;
             private readonly GraphNodeData model;
             private readonly Func<T> read;
-            private readonly Action<T> write;
+            private readonly Action<T, bool> write;
             private readonly IValueSnapshot<T> snapshot;
             private readonly T before;
             private T after;
@@ -149,7 +149,7 @@ namespace Atom.GraphProcessor
             private readonly string fieldName, variableId;
             private ChangeBuffer lastPreview;
             public override string Description { get; }
-            internal ValueCommand(GraphEditSession owner, GraphNodeData model, string name, Func<T> read, Action<T> write, IValueSnapshot<T> snapshot, string variableId = null)
+            internal ValueCommand(GraphEditSession owner, GraphNodeData model, string name, Func<T> read, Action<T, bool> write, IValueSnapshot<T> snapshot, string variableId = null)
             {
                 this.owner = owner;
                 this.model = model;
@@ -169,15 +169,19 @@ namespace Atom.GraphProcessor
                 after = snapshot.Capture(value);
                 return owner.Execute(this);
             }
-            private CommandResult Apply(T value)
+            private CommandResult Apply(T value, bool restoring = false)
             {
                 var node = model == null ? null : owner.Resolve(model);
                 var title = node?.Title;
                 var previous = snapshot.Capture(read());
-                try { write(snapshot.Restore(value)); }
+                try
+                {
+                    write(snapshot.Restore(value), restoring);
+                    if (model != null && !restoring) GraphCapabilities.RequireAccepted(owner.Graph, model);
+                }
                 catch (Exception error)
                 {
-                    try { if (!GraphRuntimeUtil.SameValue(previous, read())) write(snapshot.Restore(previous)); }
+                    try { if (!GraphRuntimeUtil.SameValue(previous, read())) write(snapshot.Restore(previous), true); }
                     catch (Exception restore) { return owner.Fault(error.Message + " 回滚失败：" + restore.Message); }
                     throw;
                 }
@@ -190,7 +194,7 @@ namespace Atom.GraphProcessor
                 return CommandResult.Success();
             }
             internal override CommandResult ExecuteCore() => Apply(after);
-            internal override CommandResult UndoCore() => Apply(before);
+            internal override CommandResult UndoCore() => Apply(before, restoring: true);
             internal IGraphValueEdit<T> Begin()
             {
                 owner.RequireIdle();
@@ -225,7 +229,7 @@ namespace Atom.GraphProcessor
             public CommandResult Cancel()
             {
                 if (owner.gesture != this || owner.Blocked) return Fail("连续修改已结束或正在执行。");
-                var result = touched ? owner.Run(() => Apply(before)) : CommandResult.Success();
+                var result = touched ? owner.Run(() => Apply(before, restoring: true)) : CommandResult.Success();
                 if (result.IsSuccess)
                 {
                     owner.gesture = null;

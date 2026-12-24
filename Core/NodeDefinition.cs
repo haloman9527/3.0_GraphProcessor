@@ -117,10 +117,25 @@ namespace Atom.GraphProcessor
         public NodeBuilder<TNode> Color(float r, float g, float b) { color = new InternalColor(r, g, b); return this; }
         public NodeBuilder<TNode> Keywords(params string[] values) { keywords = values ?? Array.Empty<string>(); return this; }
 
-        public NodeBuilder<TNode> Property<T>(Expression<Func<TNode, T>> member, string parameter = null, string label = null,
-            Action<PropertyBuilder<TNode, T>> configure = null)
+        // 只参加文档交换和业务差异，不向检查器和 set 命令暴露写入入口。
+        private readonly List<Parameter> persisted = new List<Parameter>();
+        public NodeBuilder<TNode> Persist<T>(Expression<Func<TNode, T>> member, string name = null)
         {
-            Bind(member, parameter, label, configure);
+            Bind(member, name, null, null, true);
+            return this;
+        }
+
+        public NodeBuilder<TNode> Property<T>(Expression<Func<TNode, T>> member, string parameter = null, string label = null,
+            Action<PropertyBuilder<TNode, T>> configure = null, string backingField = null)
+        {
+            var binding = Bind(member, parameter, label, configure);
+            if (backingField != null)
+            {
+                if (!(((MemberExpression)member.Body).Member is PropertyInfo) ||
+                    !GraphRuntimeUtil.BusinessFields(typeof(TNode)).Any(f => f.Name == backingField && f.FieldType == typeof(T)))
+                    throw new ArgumentException($"属性 {binding.MemberName} 没有匹配的持久化字段 {backingField}。");
+                binding.BackingField = backingField;
+            }
             return this;
         }
 
@@ -170,20 +185,20 @@ namespace Atom.GraphProcessor
             return this;
         }
 
-        private Parameter Bind<T>(Expression<Func<TNode, T>> select, string id, string label, Action<PropertyBuilder<TNode, T>> configure)
+        private Parameter Bind<T>(Expression<Func<TNode, T>> select, string id, string label, Action<PropertyBuilder<TNode, T>> configure, bool storageOnly = false)
         {
             if (!(select?.Body is MemberExpression member) || member.Expression != select.Parameters[0] ||
                 member.Member is FieldInfo field && field.IsInitOnly ||
                 member.Member is PropertyInfo property && (property.SetMethod == null || !property.SetMethod.IsPublic))
                 throw new ArgumentException("请选择模型上可写的直接业务字段或属性。");
             string name = member.Member.Name;
-            if (parameters.Any(p => p.MemberName == name)) throw new ArgumentException($"字段 {name} 已绑定。");
+            if (parameters.Any(p => p.MemberName == name) || persisted.Any(p => p.MemberName == name)) throw new ArgumentException($"字段 {name} 已绑定。");
             var value = Expression.Parameter(typeof(T), "value");
             var write = Expression.Lambda<Action<TNode, T>>(Expression.Assign(member, value), select.Parameters[0], value);
             // 解释执行表达式以兼容无法动态生成 IL 的宿主，委托仅在注册时创建一次。
             var binding = Parameter.Bind(id ?? name, label ?? name, select.Compile(true), write.Compile(true), configure);
             binding.MemberName = name;
-            parameters.Add(binding);
+            (storageOnly ? persisted : parameters).Add(binding);
             return binding;
         }
 
@@ -203,9 +218,14 @@ namespace Atom.GraphProcessor
             var entry = GraphNodeRegistry.Build<TNode>(key, parameters, new NodePresentation(menu, title, category, icon, tooltip,
                 color, keywords, hidden), Array.AsReadOnly(ports.ToArray()));
             entry.Version = version;
+            entry.DocumentFields = persisted.Count == 0 ? entry.Parameters :
+                new System.Collections.ObjectModel.ReadOnlyDictionary<string,Parameter>(parameters.Concat(persisted).ToDictionary(p => p.Name));
             foreach (var port in ports) port.InputCondition?.Validate(ports, port.Id);
             foreach (var parameter in parameters)
             {
+                if (parameter.BackingField != null && (entry.DocumentFields.Values.Any(p => p.MemberName == parameter.BackingField) ||
+                    !entry.EditableMembers.Add(parameter.BackingField)))
+                    throw new ArgumentException($"存储字段 {parameter.BackingField} 已绑定。");
                 parameter.Editor.VisibleInput?.Validate(ports, null);
                 parameter.Editor.EnabledInput?.Validate(ports, null);
             }

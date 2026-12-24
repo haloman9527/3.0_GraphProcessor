@@ -33,7 +33,7 @@ namespace Atom.GraphProcessor
         private Graph m_Model;
 
         // 只提供节点声明的图无需实现文档交换或执行接口。
-        public virtual GraphNodeRegistry NodeDefinitions => null;
+        public virtual GraphNodeRegistry NodeDefinitions { get; }
 
         /// <summary>
         /// Graph数据Type
@@ -70,6 +70,17 @@ namespace Atom.GraphProcessor
             return (BaseGraphProcessor)constructor.Invoke(new object[] { model });
         }
 
+        internal BaseGraphProcessor ValidationCopy()
+        {
+            var model = GraphRuntimeUtil.Clone(Model);
+            var copy = CreatePreviewProcessor(model);
+            if (copy == null || copy.GetType() != GetType() || !ReferenceEquals(copy.Model, model) ||
+                !ReferenceEquals(copy.NodeDefinitions, NodeDefinitions) || copy.ModelType != ModelType ||
+                copy.Nodes.Count != Nodes.Count || copy.Connections.Count != Connections.Count)
+                throw new InvalidOperationException("无法创建与当前图一致的校验副本。");
+            return copy;
+        }
+
         // 生命周期回调可以读取图和维护自身订阅，不能借用外层命令的写权限。
         internal bool InLifecycle { get; private set; }
         internal readonly struct LifecycleScope : IDisposable
@@ -84,8 +95,11 @@ namespace Atom.GraphProcessor
             public void Dispose() => graph.InLifecycle = false;
         }
 
-        public BaseGraphProcessor(Graph model)
+        public BaseGraphProcessor(Graph model) : this(model, null) { }
+
+        protected BaseGraphProcessor(Graph model, GraphNodeRegistry definitions)
         {
+            NodeDefinitions = definitions;
             if (model == null)
                 throw new ArgumentNullException(nameof(model));
 
@@ -106,7 +120,8 @@ namespace Atom.GraphProcessor
             m_Blackboard = new BlackboardProcessor<string>(new Blackboard<string>(), new EventStation<string>());
             m_Diagnostics = new List<string>(16);
 
-            NodeDefinitions?.Features.Freeze();
+            PortConverterRegistry.Global.Freeze();
+            NodeDefinitions?.Freeze();
             IndexVariables();
             if (model.data == null) ReportDiagnostic("[MissingGraph] 图业务数据缺失，禁止覆盖。");
             BeginInitNodes();
@@ -194,12 +209,12 @@ namespace Atom.GraphProcessor
                 return;
             }
             if (Model.data?.GetType() != ModelType) result.Add("[MissingGraph] 图业务数据与处理器不一致。");
-            var outgoing = new HashSet<BaseConnectionProcessor>();
-            var incoming = new HashSet<BaseConnectionProcessor>();
+            var outgoing = new HashSet<BaseConnectionProcessor>(m_Connections.Count);
+            var incoming = new HashSet<BaseConnectionProcessor>(m_Connections.Count);
             for (int i = 0; i < Model.nodes.Count; i++)
             {
                 var model = Model.nodes[i];
-                if (model == null || !Nodes.TryGetValue(model.id, out var node) || node.Owner != this ||
+                if (model == null || !m_Nodes.TryGetValue(model.id, out var node) || node.Owner != this ||
                     node.Index != i || !ReferenceEquals(node.Record, model) || !node.IsReadOnly && !ReferenceEquals(node.Model, model.data))
                 {
                     result.Add($"[NodeMismatch] 节点索引 {i} 与处理器不一致。");
@@ -211,12 +226,18 @@ namespace Atom.GraphProcessor
                     result.Add(identityError ?? $"[MissingNode] #{model.id} 身份已变化，请重新加载。", model.id);
                     continue;
                 }
-                GraphCapabilities.Rule(this, model.data)?.Validate?.Invoke(this, node, result);
+                (node.Definition ?? NodeDefinitions?.Find(node.ModelType))?.ValidateParameters(model, result);
+                var rule = GraphCapabilities.Rule(this, model.data);
+                if (rule != null)
+                {
+                    if (!rule.Accepts(this, model.data)) result.Add($"[NodeRejected] 节点 #{model.id} 不符合当前图的节点约束。", model.id);
+                    rule.Validate?.Invoke(this, node, result);
+                }
 
-                foreach (var port in node.Ports.Values)
+                foreach (var port in node.PortValues)
                 {
                     bool input = port.Direction.IsInput();
-                    foreach (var edge in port.Connections)
+                    foreach (var edge in port.m_Connections)
                         if (edge == null || (input ? edge.ToPort : edge.FromPort) != port || !(input ? incoming : outgoing).Add(edge))
                             result.Add($"[PortMismatch] 节点 #{model.id} 的端口 {port.Name} 存在重复或失效的连线。");
                 }
@@ -224,11 +245,11 @@ namespace Atom.GraphProcessor
                     result.Add($"[PortMismatch] 节点 #{model.id} 的端口、顺序、所属节点或类型与快照不一致。", model.id);
             }
             if (quarantined.Count != 0) return;
-            for (int i = 0; i < Connections.Count; i++)
+            for (int i = 0; i < m_Connections.Count; i++)
             {
-                var edge = Connections[i];
+                var edge = m_Connections[i];
                 var raw = Model.connections[i];
-                if (raw == null || raw.id <= 0 || !connectionIds.Contains(raw.id) || !ValidConnectionData(raw) || edge.Owner != this || !ReferenceEquals(edge.Model, raw) || !incoming.Remove(edge) || !outgoing.Remove(edge) ||
+                if (edge == null || raw == null || raw.id <= 0 || !connectionIds.Contains(raw.id) || !ValidConnectionData(raw) || edge.Owner != this || !ReferenceEquals(edge.Model, raw) || !incoming.Remove(edge) || !outgoing.Remove(edge) ||
                     !IsActivePort(edge.FromPort) || !IsActivePort(edge.ToPort) || !TryValidateConnection(edge.FromPort, edge.ToPort, out _) ||
                     raw.fromNode != edge.FromNode.ID || raw.toNode != edge.ToNode.ID || raw.fromPort != edge.FromPort.Name || raw.toPort != edge.ToPort.Name)
                     result.Add($"[ConnectionMismatch] 连线索引 {i} 的模型或端点不一致。");

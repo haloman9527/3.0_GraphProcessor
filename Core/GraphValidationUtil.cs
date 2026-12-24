@@ -74,7 +74,7 @@ namespace Atom.GraphProcessor
 
         private static HashSet<long> ValidateNodes(Graph graph, GraphValidationResult result)
         {
-            var nodeIds = new HashSet<long>();
+            var nodeIds = new HashSet<long>(graph.nodes?.Count ?? 0);
             if (graph.nodes == null)
                 return nodeIds;
 
@@ -102,8 +102,8 @@ namespace Atom.GraphProcessor
             if (graph.connections == null)
                 return;
 
-            var connectionIds = new HashSet<long>();
-            var connectionKeys = new HashSet<(long, string, long, string)>();
+            var connectionIds = new HashSet<long>(graph.connections.Count);
+            var connectionKeys = new HashSet<(long, string, long, string)>(graph.connections.Count);
             for (var i = 0; i < graph.connections.Count; i++)
             {
                 var connection = graph.connections[i];

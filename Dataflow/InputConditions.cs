@@ -21,7 +21,10 @@ namespace Atom.GraphProcessor
         {
             if (port == null) throw new ArgumentNullException(nameof(port));
             using var scope = EnterRead();
-            if (port.Owner == null || port.Owner.GetPort(port.Name) != port) return Fail(port, "端口已移除");
+            var node = port.Owner;
+            if (node == null || node.IsDetached || node.GetPort(port.Name) != port ||
+                node.Owner != null && (!node.Owner.Nodes.TryGetValue(node.ID, out var active) || active != node))
+                return Fail(port, "节点或端口已移除");
             if (port.IsPlaceholder) return Fail(port, "端口声明不可用");
             var condition = port.ConditionInput;
             if (condition == null)

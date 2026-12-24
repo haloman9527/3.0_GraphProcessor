@@ -35,7 +35,7 @@ namespace Atom.GraphProcessor
             }
         }
 
-        // 根图以处理器实例区分替换节点，子图每次重新装配，在调用路径内沿用稳定 ID。
+        // 根图以处理器实例区分同 ID 的不同节点，子图每次重新装配，在调用路径内沿用稳定 ID。
         private ConditionalWeakTable<BaseNodeProcessor, NodeStates> roots;
         private NodeStates invocationStates;
         private NodeStates States(BaseNodeProcessor node) => invocationStates ??
@@ -190,6 +190,10 @@ namespace Atom.GraphProcessor
             catch (Exception error) when (CaptureProviderErrors) { value = default; return Fail(port, error.GetBaseException().Message); }
         }
 
+        private static bool Finite(object value) =>
+            !(value is float f && (float.IsNaN(f) || float.IsInfinity(f)) ||
+              value is double d && (double.IsNaN(d) || double.IsInfinity(d)));
+
         private bool TryReadCore<T>(PortProcessor port, out T value, bool conditionInput)
         {
             value = default;
@@ -205,7 +209,7 @@ namespace Atom.GraphProcessor
                 var parameter = port.BoundParameter;
                 if (parameter == null || parameter.ValueType != port.PortType || !TryCast(parameter.Read(port.Owner.Model), out value))
                     return Fail(port, "默认参数绑定无效");
-                if (value is float number && (float.IsNaN(number) || float.IsInfinity(number)))
+                if (!Finite(value))
                     return Fail(port, "默认值必须是有限数值");
                 if (trace.Enabled) trace.Record(port, "default", value);
                 return true;
@@ -253,6 +257,7 @@ namespace Atom.GraphProcessor
             try
             {
                 value = rule.Convert(input);
+                if (!Finite(value)) return Fail(port, "转换结果必须是有限数值");
                 if (trace.Enabled) trace.Record(port, "convert", value);
                 return true;
             }
@@ -328,8 +333,7 @@ namespace Atom.GraphProcessor
                     return false;
                 }
 
-                if (value is float number && (float.IsNaN(number) || float.IsInfinity(number)) ||
-                    value is double real && (double.IsNaN(real) || double.IsInfinity(real)))
+                if (!Finite(value))
                     return Fail(source, "计算结果超出有限浮点数范围");
                 cache.Store(source, policy, value, m_ImpureReads == impureReads);
                 if (trace.Enabled) trace.Record(source, "evaluate", value);

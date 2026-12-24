@@ -36,20 +36,15 @@ namespace Atom.GraphProcessor.Editors
             public int Depth;
             public PortProcessor Target;
             public GraphVariable Variable;
-            public GraphReplacementPlan Plan;
             public GraphEdit Insert;
         }
 
         private sealed class LibraryPane
         {
             public PortProcessor Source;
-            public BaseNodeProcessor Replace;
             public BaseConnectionProcessor Edge;
-            public VisualElement Mapping;
-            public bool ShowAll;
             public long Revision;
             public Action Unsubscribe;
-            public readonly Dictionary<Type, GraphReplacementPlan> Plans = new Dictionary<Type, GraphReplacementPlan>();
             public InternalVector2Int Position;
             public readonly List<LibraryItem> Rows = new List<LibraryItem>();
             public TextField Search;
@@ -140,7 +135,7 @@ namespace Atom.GraphProcessor.Editors
         {
             if (pane != sidebarLibrary && pane != popupLibrary) return;
             if (item == null) return;
-            if (item.Plan != null || item.Insert != null) { ChooseOperation(pane, item); return; }
+            if (item.Insert != null) { ChooseInsertion(pane, item.Insert); return; }
             if (item.Variable != null)
             {
                 if (pane != popupLibrary || pane.Source == null) return;
@@ -248,8 +243,6 @@ namespace Atom.GraphProcessor.Editors
             row.userData = item;
             row.style.paddingLeft = 10 + 13 * item.Depth;
             label.text = item.Caption;
-            if (item.Plan != null) label.tooltip = $"{item.Descriptor.Category} · 保留 {item.Plan.KeptLinks}/{item.Plan.LinkCount} 条连线 · 迁移 {item.Plan.Parameters.Values.Count(p => p != null)}/{item.Plan.Parameters.Count} 个参数";
-            else label.tooltip = null;
             label.style.color = BlueprintArt.ColorOf(node == null ? "#aebfd1" : "#e4e7ed");
             label.style.unityFontStyleAndWeight = node == null ? FontStyle.Bold : FontStyle.Normal;
             row[0].style.display = star.style.display = node == null ? DisplayStyle.None : DisplayStyle.Flex;
@@ -329,7 +322,7 @@ namespace Atom.GraphProcessor.Editors
                         Categories(group, depth + 1);
                 }
             }
-            if (pane.Replace != null || pane.Edge != null) AddOperationRows(pane, entries);
+            if (pane.Edge != null) AddInsertionRows(pane, entries);
             else if (pane == popupLibrary || !string.IsNullOrWhiteSpace(pane.Search.value))
                 foreach (var n in entries) Node(n, 0);
             else
@@ -353,7 +346,6 @@ namespace Atom.GraphProcessor.Editors
 
         internal void HideLibraryPreview()
         {
-            if (popupLibrary?.Mapping == null) ClearGhost();
             previewCard?.RemoveFromHierarchy();
             previewCard = previewRow = null;
             previewPane = null;
@@ -364,15 +356,6 @@ namespace Atom.GraphProcessor.Editors
             if (previewRow == row || pane != (popupLibrary ?? sidebarLibrary)) return;
             HideLibraryPreview();
             if (!(row.userData is LibraryItem item) || item.Section != null || row.panel == null) return;
-            if (item.Plan != null)
-            {
-                if (!Current(pane)) return;
-                ShowGhost(item.Plan);
-                // 原位展示替换节点，避免第二张预览卡遮住画布中的连线。
-                previewRow = row;
-                previewPane = pane;
-                return;
-            }
             var root = window.rootVisualElement;
             var bounds = root.contentRect;
             var anchor = root.WorldToLocal(pane.List.parent.worldBound);
@@ -428,9 +411,9 @@ namespace Atom.GraphProcessor.Editors
             root.Add(card);
         }
 
-        internal void OpenLibrarySearch(Vector2 panelPosition, PortProcessor source = null) => OpenPicker(panelPosition, source, null, null);
+        internal void OpenLibrarySearch(Vector2 panelPosition, PortProcessor source = null) => OpenPicker(panelPosition, source, null);
 
-        private void OpenPicker(Vector2 panelPosition, PortProcessor source, BaseNodeProcessor replace, BaseConnectionProcessor edge)
+        private void OpenPicker(Vector2 panelPosition, PortProcessor source, BaseConnectionProcessor edge)
         {
             if (catalog == null) return;
             CloseLibraryPopup(false);
@@ -451,24 +434,13 @@ namespace Atom.GraphProcessor.Editors
             layer.Add(box);
             var header = new Label(source == null ? "添加节点" : (source.Direction.IsInput() ? "连接至  " : "来自  ") +
                 (source.DisplayName ?? source.Name) + "    ·    " + NodeDescriptor.PortLabel(source)) { style = { marginLeft = 10, marginTop = 7, unityFontStyleAndWeight = FontStyle.Bold } };
-            if (replace != null)
-            {
-                header.text = "替换节点  ·  " + replace.Title;
-                var nodeView = window.GraphView.GetNodeView(replace.ID);
-                if (nodeView != null)
-                {
-                    var rect = window.rootVisualElement.WorldToLocal(nodeView.worldBound);
-                    box.style.left = Mathf.Clamp(rect.center.x < bounds.width / 2 ? bounds.width - width - 12 : 12, 0, bounds.width - width);
-                }
-            }
             if (edge != null) header.text = "在线上插入  ·  " + edge.FromNode.Title + " → " + edge.ToNode.Title;
             box.Add(header);
             var pane = popupLibrary = BuildLibraryPane(box, true);
             pane.Source = source;
-            pane.Replace = replace;
             pane.Edge = edge;
             pane.Revision = window.EditDocument.Revision;
-            if (replace != null || edge != null)
+            if (edge != null)
             {
                 var session = window.Context.Session;
                 void Invalidate(GraphChangeSet change)
@@ -478,15 +450,9 @@ namespace Atom.GraphProcessor.Editors
                 session.Changed += Invalidate;
                 pane.Unsubscribe = () => session.Changed -= Invalidate;
             }
-            if (replace != null)
-            {
-                var show = new Toggle("显示不兼容节点") { name = "ShowIncompatible", style = { marginLeft = 10 } };
-                show.RegisterValueChangedCallback(evt => { pane.ShowAll = evt.newValue; PopulateLibrary(pane); });
-                box.Insert(1, show);
-            }
             if (source != null && !source.IsExecution) pane.Search.textEdition.placeholder = "搜索节点、黑板变量或端口类型";
             pane.Position = window.GraphView.contentViewContainer.WorldToLocal(panelPosition).ToInternalVector2Int();
-            box.Add(new Label(replace != null ? "绿  保留      黄  待映射      红  断开      Esc  取消" : "↑ ↓  选择      Enter  确认      Esc  取消") { style = { marginLeft = 10, height = 23, color = BlueprintArt.ColorOf("#aeb9c6") } });
+            box.Add(new Label("↑ ↓  选择      Enter  确认      Esc  取消") { style = { marginLeft = 10, height = 23, color = BlueprintArt.ColorOf("#aeb9c6") } });
             PopulateLibrary(pane);
             if (pane.Search.panel != null) pane.Search.Focus();
         }
@@ -495,7 +461,6 @@ namespace Atom.GraphProcessor.Editors
         {
             HideLibraryPreview();
             if (libraryLayer == null) return;
-            ClearGhost();
             popupLibrary?.Unsubscribe?.Invoke();
             libraryLayer.RemoveFromHierarchy();
             libraryLayer = null;
@@ -511,11 +476,6 @@ namespace Atom.GraphProcessor.Editors
                 if (sidebarLibrary == null || !(evt.target is VisualElement target) || !itemLibraryBody.Contains(target)) return false;
                 pane = sidebarLibrary;
             }
-            if (pane.Mapping != null)
-            {
-                if (evt.keyCode == KeyCode.Escape) { CloseLibraryPopup(); evt.StopImmediatePropagation(); }
-                return true;
-            }
             switch (evt.keyCode)
             {
                 case KeyCode.Escape:
@@ -528,7 +488,6 @@ namespace Atom.GraphProcessor.Editors
                         HideLibraryPreview();
                         pane.List.selectedIndex = Mathf.Clamp(pane.List.selectedIndex + (evt.keyCode == KeyCode.DownArrow ? 1 : -1), 0, pane.Rows.Count - 1);
                         pane.List.ScrollToItem(pane.List.selectedIndex);
-                        if (pane.List.selectedItem is LibraryItem selected && selected.Plan != null && Current(pane)) ShowGhost(selected.Plan);
                     }
                     break;
                 case KeyCode.Return:

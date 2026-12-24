@@ -15,7 +15,7 @@ using Color = Atom.GraphProcessor.InternalColor;
 namespace Atom.GraphProcessor
 {
     // 独立交换格式，避免在文档里保存运行时类型、Unity 对象或有精度风险的数字 ID。
-    public sealed class GraphDocumentV3
+    public sealed partial class GraphDocumentV3
     {
         public sealed class Node
         {
@@ -29,6 +29,7 @@ namespace Atom.GraphProcessor
 
         public int version;
         public string kind;
+        public string graphData;
         public float zoom;
         public InternalVector2Int pan;
         public List<Node> nodes;
@@ -114,18 +115,30 @@ namespace Atom.GraphProcessor
             }
         }
 
+        private static IGraphDocumentReader Reader(GraphNodeRegistry registry, Type dataType)
+        {
+            var reader = registry?.Features.Get<IGraphDocumentReader>();
+            if (reader == null || registry.Kind == null) throw new NotSupportedException("当前图未配置 V3 文档交换。");
+            if (reader.DataType != dataType) throw new FormatException("文档适配器与图数据类型不一致。");
+            return reader;
+        }
+
         public static GraphDocumentV3 Export(BaseGraphProcessor graph)
         {
             var registry = graph?.NodeDefinitions;
-            if (registry?.Kind == null) throw new NotSupportedException("当前图未声明文档类型。");
+            if (graph == null) throw new ArgumentNullException(nameof(graph));
+            var reader = Reader(registry, graph.ModelType);
             var report = graph.Validate(true);
             if (!report.IsValid) throw new FormatException(report.issues[0].message);
             var data = graph.Model;
             if (data.connections.Exists(e => e.data != null))
                 throw new NotSupportedException("V3 不支持自定义连线业务数据，请保存原生图资产。");
+            var payload = reader.Encode((GraphData)GraphRuntimeUtil.CloneValue(data.data));
+            if (!GraphRuntimeUtil.SameBusinessData(data.data, reader.Decode(payload)))
+                throw new NotSupportedException("图业务数据无法完整往返，请检查编解码器。");
             var doc = new GraphDocumentV3
             {
-                version = 3, kind = registry.Kind, zoom = data.zoom, pan = data.pan,
+                version = 3, kind = registry.Kind, graphData = payload, zoom = data.zoom, pan = data.pan,
                 variables = data.variables.ConvertAll(Variable.Encode), connections = report.connections,
                 nodes = new List<Node>(data.nodes.Count),
                 groups = report.groups ?? new List<Frame>(), notes = report.notes ?? new List<Note>()
@@ -157,12 +170,18 @@ namespace Atom.GraphProcessor
         }
 
         public BaseGraphProcessor Build<T>(GraphNodeRegistry registry) where T : GraphData, new()
+            => Build(registry, typeof(T));
+
+        public BaseGraphProcessor Build(GraphNodeRegistry registry, Type dataType)
         {
-            var expectedKind = registry?.Kind ?? throw new NotSupportedException("当前图未声明文档类型。");
+            var reader = Reader(registry, dataType);
+            var expectedKind = registry.Kind;
             if (version != 3 || kind != expectedKind || variables == null || nodes == null || connections == null || groups == null || notes == null)
                 throw new FormatException($"需要完整的 {expectedKind} v3 文档。");
             CheckLayout(zoom, groups);
-            var data = new Graph(new T()) { zoom = zoom, pan = pan };
+            var decoded = reader.Decode(graphData);
+            if (decoded?.GetType() != dataType) throw new FormatException("图数据解码类型不一致。");
+            var data = new Graph((GraphData)GraphRuntimeUtil.CloneValue(decoded)) { zoom = zoom, pan = pan };
             var byId = new Dictionary<string, GraphVariable>(StringComparer.Ordinal);
             foreach (var item in variables)
             {
@@ -221,7 +240,10 @@ namespace Atom.GraphProcessor
             }
             var validation = GraphValidationUtil.Validate(data);
             if (validation.HasIssues) throw new FormatException(validation.Messages[0]);
-            var result = data.CreateProcessor();
+            var result = reader.CreateProcessor(data);
+            if (result == null || !ReferenceEquals(result.Model, data) || result.ModelType != dataType ||
+                !ReferenceEquals(result.NodeDefinitions, registry) || !GraphRuntimeUtil.SameBusinessData(data.data, decoded))
+                throw new FormatException("文档处理器、注册表或图业务数据与声明不一致。");
             if (variables.Count != 0 && !GraphCapabilities.AllowsVariables(result)) throw new FormatException("当前图不支持黑板变量。");
             return result;
         }

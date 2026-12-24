@@ -39,12 +39,18 @@ namespace Atom.GraphProcessor
 
     public sealed class PortTypeStyle
     {
+        private bool frozen;
+        internal void Freeze() => frozen = true;
+        private void EnsureMutable()
+        {
+            if (frozen) throw new InvalidOperationException("端口样式已经冻结。");
+        }
         public string Name { get; private set; }
         public InternalColor? Tint { get; private set; }
         public string Glyph { get; private set; }
-        public PortTypeStyle DisplayName(string name) { Name = name; return this; }
-        public PortTypeStyle Color(float r, float g, float b) { Tint = new InternalColor(r, g, b); return this; }
-        public PortTypeStyle Icon(string key) { Glyph = key; return this; }
+        public PortTypeStyle DisplayName(string name) { EnsureMutable(); Name = name; return this; }
+        public PortTypeStyle Color(float r, float g, float b) { EnsureMutable(); Tint = new InternalColor(r, g, b); return this; }
+        public PortTypeStyle Icon(string key) { EnsureMutable(); Glyph = key; return this; }
     }
 
     public sealed partial class GraphNodeRegistry
@@ -83,6 +89,17 @@ namespace Atom.GraphProcessor
         private readonly Dictionary<(Type,Type), PortTypeCompatibility> cache = new Dictionary<(Type,Type), PortTypeCompatibility>();
         private readonly Dictionary<string, Type> instanceTypes = new Dictionary<string, Type>(StringComparer.Ordinal);
         private int version, globalVersion;
+        private bool frozen;
+        internal void Freeze()
+        {
+            if (frozen) return;
+            frozen = true;
+            foreach (var style in styles.Values) style.Freeze();
+        }
+        private void EnsureMutable()
+        {
+            if (frozen) throw new InvalidOperationException("端口转换规则已冻结，请在图初始化前注册。");
+        }
 
         internal Type ResolveInstanceType(string key) => instanceTypes.TryGetValue(key, out var type)
             ? type : this == Global ? null : Global?.ResolveInstanceType(key);
@@ -97,6 +114,7 @@ namespace Atom.GraphProcessor
 
         public PortTypeStyle RegisterType<T>()
         {
+            EnsureMutable();
             if (!styles.TryGetValue(typeof(T), out var value))
             {
                 RegisterInstanceType(typeof(T));
@@ -118,6 +136,7 @@ namespace Atom.GraphProcessor
 
         private PortConverterRegistry Add(IPortValueConverter rule)
         {
+            EnsureMutable();
             if (rule.Source == typeof(ExecutionSignal) || rule.Target == typeof(ExecutionSignal) ||
                 typeof(BaseNodeProcessor).IsAssignableFrom(rule.Source) || typeof(BaseNodeProcessor).IsAssignableFrom(rule.Target) ||
                 rule.Target.IsAssignableFrom(rule.Source)) throw new ArgumentException("仅可注册需要转换的数据类型。");

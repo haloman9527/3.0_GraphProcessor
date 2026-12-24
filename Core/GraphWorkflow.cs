@@ -23,7 +23,8 @@ namespace Atom.GraphProcessor
         public string capacity;
         public string valueMode, parameter;
         public bool execution;
-        public bool active, wildcard, dynamicPort;
+        public bool active, wildcard, dynamicPort, instancePort, hideLabel;
+        public string displayName, description;
         public int connections;
     }
 
@@ -52,6 +53,25 @@ namespace Atom.GraphProcessor
     public sealed class GraphReport
     {
         public string graphType;
+        // 报告只在进程内保留快照，差异结果按字段输出变化。
+        internal Dictionary<(string scope, string id), Dictionary<string, object>> business;
+        internal GraphFieldComparison compareField;
+        internal void Capture(string scope, string id, object model, GraphNodeRegistry.Definition definition = null)
+        {
+            if (model == null) return;
+            Dictionary<string,object> fields = null;
+            foreach (var field in GraphRuntimeUtil.BusinessFields(model.GetType()))
+            {
+                var name = field.Name;
+                if (name.StartsWith("<", StringComparison.Ordinal) && name.EndsWith(">k__BackingField", StringComparison.Ordinal))
+                    name = name.Substring(1, name.IndexOf('>') - 1);
+                if (definition?.EditableMembers.Contains(name) == true) continue;
+                fields ??= new Dictionary<string,object>();
+                if (fields.ContainsKey(name)) name = field.DeclaringType.FullName + "." + name;
+                fields.Add(name, GraphRuntimeUtil.CloneValue(field.GetValue(model)));
+            }
+            if (fields != null) (business ??= new Dictionary<(string, string), Dictionary<string,object>>())[(scope, id)] = fields;
+        }
         public int nodeCount;
         public int connectionCount;
         public int activeConnectionCount;
@@ -81,7 +101,13 @@ namespace Atom.GraphProcessor
         public static GraphReport Validate(this BaseGraphProcessor graph, bool includeTopology = false)
         {
             var report = Inspect(graph, includeTopology);
-            if (report.IsValid) GraphCapabilities.Get<GraphValidator>(graph)?.Invoke(graph, report);
+            if (report.IsValid && GraphCapabilities.Get<GraphValidator>(graph) is GraphValidator validator)
+            {
+                var findings = new GraphReport();
+                validator(graph.ValidationCopy(), findings);
+                report.issues.AddRange(findings.issues);
+                report.warnings.AddRange(findings.warnings);
+            }
             return report;
         }
 
@@ -105,6 +131,8 @@ namespace Atom.GraphProcessor
                 result.ports.Add(new GraphPortInfo
                 {
                     name = port.Name,
+                    instancePort = port.Origin == PortOrigin.Instance,
+                    displayName = port.DisplayName, hideLabel = port.HideLabel, description = port.Description,
                     type = port.IsPlaceholder ? port.TypeKey : port.PortType.FullName,
                     direction = port.Direction.IsInput() ? "input" : "output",
                     capacity = port.Capacity == BasePort.Capacity.Single ? "single" : "multi",
@@ -190,12 +218,22 @@ namespace Atom.GraphProcessor
             report.nodes = new List<GraphNodeInfo>(graph.Nodes.Count);
             var ids = new List<long>(graph.Nodes.Keys);
             ids.Sort();
-            foreach (var id in ids) report.nodes.Add(Describe(graph.Nodes[id]));
+            report.compareField = GraphCapabilities.Get<GraphFieldComparison>(graph);
+            report.Capture("graph", null, graph.Model.data);
+            foreach (var id in ids)
+            {
+                var node = graph.Nodes[id];
+                var info = Describe(node);
+                report.nodes.Add(info);
+                if (!(node.Model is GraphVariableNode) && !(node.Model is PortConversionNode))
+                    report.Capture("node", info.id, node.Model, node.Definition ?? graph.NodeDefinitions?.Find(node.ModelType));
+            }
             report.connections = new List<GraphLinkInfo>();
             // 连线顺序在部分业务图中有语义，保留原序。
             foreach (var edge in graph.Model.connections)
             {
                 if (edge == null) continue;
+                if (edge.data != null) report.Capture("connection", Id(edge.id), edge.data);
                 report.connections.Add(new GraphLinkInfo
                 {
                     id = Id(edge.id), from = Id(edge.fromNode), fromPort = edge.fromPort,

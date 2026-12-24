@@ -11,141 +11,151 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 23d16cf4816bca545aa0215113b5fe31, type: 3}
   m_Name: New Flow Graph Asset
-  m_EditorClassIdentifier:
+  m_EditorClassIdentifier: 
   data:
+    data:
+      rid: 4580484608235143193
     zoom: 1
     pan:
       x: 290
       y: 101
-    data:
-      rid: 1
     nodes:
     - data:
-        rid: 4580484582054559804
+        rid: 4580484608235143194
+      typeKey: BTStartNode
+      schemaVersion: 1
       id: 0
       position:
         x: 48
         y: 48
-      typeKey: BTStartNode
-      schemaVersion: 1
-      title: "行为开始节点"
+      title: "\u884C\u4E3A\u5F00\u59CB\u8282\u70B9"
       ports:
-      - id: "Flow-In"
-        displayName: "Flow-In"
-        description: ""
-        typeKey: "Atom.GraphProcessor.ExecutionSignal"
+      - id: Flow-In
+        displayName: Flow-In
+        hideLabel: 0
+        description: 
+        typeKey: Atom.GraphProcessor.ExecutionSignal
         direction: 0
         capacity: 1
         kind: 1
         origin: 0
-      - id: "Flow-Out"
-        displayName: "Flow-Out"
-        description: ""
-        typeKey: "Atom.GraphProcessor.ExecutionSignal"
+      - id: Flow-Out
+        displayName: Flow-Out
+        hideLabel: 0
+        description: 
+        typeKey: Atom.GraphProcessor.ExecutionSignal
         direction: 1
         capacity: 1
         kind: 1
         origin: 0
     - data:
-        rid: 4580484582054559805
+        rid: 4580484608235143195
+      typeKey: BTMotionNode
+      schemaVersion: 1
       id: 777079884584321024
       position:
         x: 320
         y: 80
-      typeKey: BTMotionNode
-      schemaVersion: 1
-      title: "动画状态"
+      title: "\u52A8\u753B\u72B6\u6001"
       ports:
-      - id: "Flow-In"
-        displayName: "Flow-In"
-        description: ""
-        typeKey: "Atom.GraphProcessor.ExecutionSignal"
+      - id: Flow-In
+        displayName: Flow-In
+        hideLabel: 0
+        description: 
+        typeKey: Atom.GraphProcessor.ExecutionSignal
         direction: 0
         capacity: 1
         kind: 1
         origin: 0
-      - id: "Flow-Out"
-        displayName: "Flow-Out"
-        description: ""
-        typeKey: "Atom.GraphProcessor.ExecutionSignal"
+      - id: Flow-Out
+        displayName: Flow-Out
+        hideLabel: 0
+        description: 
+        typeKey: Atom.GraphProcessor.ExecutionSignal
         direction: 1
         capacity: 1
         kind: 1
         origin: 0
     - data:
-        rid: 4580484582054559806
+        rid: 4580484608235143196
+      typeKey: BTMotionNode
+      schemaVersion: 1
       id: 777079891970490368
       position:
         x: 48
         y: 256
-      typeKey: BTMotionNode
-      schemaVersion: 1
-      title: "动画状态"
+      title: "\u52A8\u753B\u72B6\u6001"
       ports:
-      - id: "Flow-In"
-        displayName: "Flow-In"
-        description: ""
-        typeKey: "Atom.GraphProcessor.ExecutionSignal"
+      - id: Flow-In
+        displayName: Flow-In
+        hideLabel: 0
+        description: 
+        typeKey: Atom.GraphProcessor.ExecutionSignal
         direction: 0
         capacity: 1
         kind: 1
         origin: 0
-      - id: "Flow-Out"
-        displayName: "Flow-Out"
-        description: ""
-        typeKey: "Atom.GraphProcessor.ExecutionSignal"
+      - id: Flow-Out
+        displayName: Flow-Out
+        hideLabel: 0
+        description: 
+        typeKey: Atom.GraphProcessor.ExecutionSignal
         direction: 1
         capacity: 1
         kind: 1
         origin: 0
     - data:
-        rid: 4580484582054559807
+        rid: 4580484608235143197
+      typeKey: BTMotionNode
+      schemaVersion: 1
       id: 777079892570275840
       position:
         x: 320
         y: 256
-      typeKey: BTMotionNode
-      schemaVersion: 1
-      title: "动画状态"
+      title: "\u52A8\u753B\u72B6\u6001"
       ports:
-      - id: "Flow-In"
-        displayName: "Flow-In"
-        description: ""
-        typeKey: "Atom.GraphProcessor.ExecutionSignal"
+      - id: Flow-In
+        displayName: Flow-In
+        hideLabel: 0
+        description: 
+        typeKey: Atom.GraphProcessor.ExecutionSignal
         direction: 0
         capacity: 1
         kind: 1
         origin: 0
-      - id: "Flow-Out"
-        displayName: "Flow-Out"
-        description: ""
-        typeKey: "Atom.GraphProcessor.ExecutionSignal"
+      - id: Flow-Out
+        displayName: Flow-Out
+        hideLabel: 0
+        description: 
+        typeKey: Atom.GraphProcessor.ExecutionSignal
         direction: 1
         capacity: 1
         kind: 1
         origin: 0
     - data:
-        rid: 4580484582054559808
-      id: 777079893178449920
-      position:
-        x: 640
-        y: 178
+        rid: 4580484608235143198
       typeKey: BTMotionNode
       schemaVersion: 1
-      title: "动画状态"
+      id: 777079893178449920
+      position:
+        x: 624
+        y: 160
+      title: "\u52A8\u753B\u72B6\u6001"
       ports:
-      - id: "Flow-In"
-        displayName: "Flow-In"
-        description: ""
-        typeKey: "Atom.GraphProcessor.ExecutionSignal"
+      - id: Flow-In
+        displayName: Flow-In
+        hideLabel: 0
+        description: 
+        typeKey: Atom.GraphProcessor.ExecutionSignal
         direction: 0
         capacity: 1
         kind: 1
         origin: 0
-      - id: "Flow-Out"
-        displayName: "Flow-Out"
-        description: ""
-        typeKey: "Atom.GraphProcessor.ExecutionSignal"
+      - id: Flow-Out
+        displayName: Flow-Out
+        hideLabel: 0
+        description: 
+        typeKey: Atom.GraphProcessor.ExecutionSignal
         direction: 1
         capacity: 1
         kind: 1
@@ -153,7 +163,7 @@ MonoBehaviour:
     connections:
     - data:
         rid: -2
-      typeKey: ""
+      typeKey: 
       schemaVersion: 0
       id: 1
       fromNode: 777079891970490368
@@ -162,7 +172,7 @@ MonoBehaviour:
       toPort: Flow-In
     - data:
         rid: -2
-      typeKey: ""
+      typeKey: 
       schemaVersion: 0
       id: 2
       fromNode: 777079892570275840
@@ -171,7 +181,7 @@ MonoBehaviour:
       toPort: Flow-In
     - data:
         rid: -2
-      typeKey: ""
+      typeKey: 
       schemaVersion: 0
       id: 3
       fromNode: 0
@@ -180,7 +190,7 @@ MonoBehaviour:
       toPort: Flow-In
     - data:
         rid: -2
-      typeKey: ""
+      typeKey: 
       schemaVersion: 0
       id: 4
       fromNode: 777079884584321024
@@ -195,36 +205,36 @@ MonoBehaviour:
     RefIds:
     - rid: -2
       type: {class: , ns: , asm: }
-    - rid: 1
+    - rid: 4580484608235143193
       type: {class: FlowGraph, ns: , asm: Atom.GraphProcessor.Examples}
       data:
         startNodeID: 0
-    - rid: 4580484582054559804
+    - rid: 4580484608235143194
       type: {class: BTStartNode, ns: , asm: Atom.GraphProcessor.Examples}
       data:
-        comment:
+        comment: 
         CD: 0
-    - rid: 4580484582054559805
+    - rid: 4580484608235143195
       type: {class: BTMotionNode, ns: , asm: Atom.GraphProcessor.Examples}
       data:
         comment: "\u504F\u504F\u4F60\u7684\u5440"
-        configmotionName:
-        resPath:
-    - rid: 4580484582054559806
+        configmotionName: 
+        resPath: 
+    - rid: 4580484608235143196
       type: {class: BTMotionNode, ns: , asm: Atom.GraphProcessor.Examples}
       data:
-        comment:
-        configmotionName:
-        resPath:
-    - rid: 4580484582054559807
+        comment: 
+        configmotionName: 
+        resPath: 
+    - rid: 4580484608235143197
       type: {class: BTMotionNode, ns: , asm: Atom.GraphProcessor.Examples}
       data:
-        comment:
-        configmotionName:
-        resPath:
-    - rid: 4580484582054559808
+        comment: 
+        configmotionName: 
+        resPath: 
+    - rid: 4580484608235143198
       type: {class: BTMotionNode, ns: , asm: Atom.GraphProcessor.Examples}
       data:
-        comment:
-        configmotionName:
-        resPath:
+        comment: 
+        configmotionName: 
+        resPath: 

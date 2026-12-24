@@ -4,6 +4,9 @@ using System.Linq;
 
 namespace Atom.GraphProcessor
 {
+    // 返回 null 时按默认深比较处理。只作用于差异展示，不参与保存或文档校验。
+    public delegate bool? GraphFieldComparison(string scope, string id, string field, object before, object after);
+
     [Serializable]
     public sealed class GraphChange
     {
@@ -18,13 +21,69 @@ namespace Atom.GraphProcessor
         public List<GraphChange> changes = new List<GraphChange>();
         public bool Changed => changes.Count != 0;
 
+        private static void ComparePorts(string id, List<GraphPortInfo> source, List<GraphPortInfo> target, List<GraphChange> changes)
+        {
+            bool Editable(GraphPortInfo p) => p.dynamicPort || p.instancePort;
+            if (!source.Exists(Editable) && !target.Exists(Editable)) return;
+            var oldPorts = source.Where(Editable).ToDictionary(p => p.name);
+            var newPorts = target.Where(Editable).ToDictionary(p => p.name);
+            foreach (var port in oldPorts.Values)
+            {
+                if (!newPorts.TryGetValue(port.name, out var next))
+                    changes.Add(new GraphChange { op = port.dynamicPort ? "removeDynamicPort" : "removeInstancePort",
+                        id = id, parameter = port.name, before = port });
+                else if (port.displayName != next.displayName || port.hideLabel != next.hideLabel || port.description != next.description ||
+                         port.dynamicPort != next.dynamicPort || port.type != next.type || port.capacity != next.capacity ||
+                         port.direction != next.direction || port.execution != next.execution)
+                    changes.Add(new GraphChange { op = "setPort", id = id, parameter = port.name, before = port, after = next });
+            }
+            foreach (var port in newPorts.Values)
+                if (!oldPorts.ContainsKey(port.name))
+                    changes.Add(new GraphChange { op = port.dynamicPort ? "addDynamicPort" : "addInstancePort",
+                        id = id, parameter = port.name, after = port });
+            var oldOrder = source.Where(p => p.dynamicPort).Select(p => p.name).ToArray();
+            var newOrder = target.Where(p => p.dynamicPort).Select(p => p.name).ToArray();
+            if (!oldOrder.Intersect(newOrder).SequenceEqual(newOrder.Intersect(oldOrder)))
+                changes.Add(new GraphChange { op = "reorderDynamicPorts", id = id, before = oldOrder, after = newOrder });
+        }
+
         // 比较工作流可见的数据。忽略节点存储次序和派生的端口连接计数，保留连线顺序变化。
-        public static GraphDiff Between(GraphReport before, GraphReport after, bool layout = true)
+        public static GraphDiff Between(GraphReport before, GraphReport after, bool layout = true, bool useDisplayRules = true)
         {
             if (before?.nodes == null || after?.nodes == null || before.connections == null || after.connections == null)
                 throw new ArgumentException("比较需要两份包含拓扑的快照。");
             if (before.graphType != after.graphType) throw new ArgumentException("只能比较同类型的图。");
             var result = new GraphDiff();
+            var comparison = useDisplayRules && before.compareField == after.compareField ? before.compareField : null;
+            bool Equal(string scope, string id, string field, object a, object b) =>
+                comparison?.Invoke(scope, id, field, a, b) ?? GraphRuntimeUtil.SameValue(a, b);
+            var fieldNames = new List<string>();
+            List<string> Fields(Dictionary<string, object> a, Dictionary<string, object> b)
+            {
+                fieldNames.Clear();
+                if (a != null) fieldNames.AddRange(a.Keys);
+                if (b != null)
+                    foreach (var key in b.Keys)
+                        if (a == null || !a.ContainsKey(key)) fieldNames.Add(key);
+                if (fieldNames.Count > 1) fieldNames.Sort(StringComparer.Ordinal);
+                return fieldNames;
+            }
+            void CompareFields(string scope, string id, string op)
+            {
+                if (before.business == null && after.business == null) return;
+                Dictionary<string,object> a = null, b = null;
+                before.business?.TryGetValue((scope, id), out a);
+                after.business?.TryGetValue((scope, id), out b);
+                if (a == null && b == null) return;
+                foreach (var name in Fields(a, b))
+                {
+                    object x = null, y = null;
+                    bool had = a?.TryGetValue(name, out x) == true, has = b?.TryGetValue(name, out y) == true;
+                    if (had != has || !Equal(scope, id, name, x, y))
+                        result.changes.Add(new GraphChange { op = op, id = id, parameter = name, before = x, after = y });
+                }
+            }
+            CompareFields("graph", null, "setGraphData");
             // 分组和便签属于编辑文档，语义比较不包含这些信息。
             if (layout)
             {
@@ -74,27 +133,17 @@ namespace Atom.GraphProcessor
                     result.changes.Add(new GraphChange { op = "remove", id = id, before = a });
                     continue;
                 }
-                if (a.type != b.type) result.changes.Add(new GraphChange { op = "replace", id = id, before = a.type, after = b.type });
-                if (a.ports.Any(p => p.dynamicPort) || b.ports.Any(p => p.dynamicPort))
-                {
-                    var oldDynamicPorts = a.ports.Where(p => p.dynamicPort).Select(p => p.name).ToArray();
-                    var newDynamicPorts = b.ports.Where(p => p.dynamicPort).Select(p => p.name).ToArray();
-                    if (!oldDynamicPorts.Intersect(newDynamicPorts).SequenceEqual(newDynamicPorts.Intersect(oldDynamicPorts)))
-                        result.changes.Add(new GraphChange { op = "reorderDynamicPorts", id = id, before = oldDynamicPorts, after = newDynamicPorts });
-                    foreach (var portId in oldDynamicPorts.Except(newDynamicPorts)) result.changes.Add(new GraphChange { op = "removeDynamicPort", id = id, parameter = portId });
-                    foreach (var portId in newDynamicPorts.Except(oldDynamicPorts)) result.changes.Add(new GraphChange { op = "addDynamicPort", id = id, parameter = portId });
-                }
+                if (a.type != b.type) result.changes.Add(new GraphChange { op = "changeNodeType", id = id, before = a.type, after = b.type });
+                if (a.type == b.type) CompareFields("node", id, "setNodeData");
+                ComparePorts(id, a.ports, b.ports, result.changes);
                 if (layout && (a.x != b.x || a.y != b.y))
                     result.changes.Add(new GraphChange { op = "move", id = id, before = new[] { a.x, a.y }, after = new[] { b.x, b.y } });
-                var fields = new SortedSet<string>(StringComparer.Ordinal);
-                if (a.parameters != null) fields.UnionWith(a.parameters.Keys);
-                if (b.parameters != null) fields.UnionWith(b.parameters.Keys);
-                foreach (var field in fields)
+                foreach (var field in Fields(a.parameters, b.parameters))
                 {
                     object x = null, y = null;
                     bool had = a.parameters?.TryGetValue(field, out x) == true;
                     bool has = b.parameters?.TryGetValue(field, out y) == true;
-                    if (had != has || !GraphRuntimeUtil.SameValue(x, y))
+                    if (had != has || !Equal("parameter", id, field, x, y))
                         result.changes.Add(new GraphChange { op = "set", id = id, parameter = field, before = x, after = y });
                 }
             }
@@ -115,6 +164,7 @@ namespace Atom.GraphProcessor
                 if (!oldLinks.TryGetValue(Key(e), out var index)) result.changes.Add(new GraphChange { op = "connect", link = e, after = i });
                 else
                 {
+                    CompareFields("connection", e.id, "setConnectionData");
                     var prior = before.connections[index];
                     if (prior.from != e.from || prior.fromPort != e.fromPort || prior.to != e.to || prior.toPort != e.toPort)
                         result.changes.Add(new GraphChange { op = "reconnect", link = e, before = prior, after = e });

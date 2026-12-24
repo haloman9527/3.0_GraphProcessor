@@ -21,7 +21,7 @@ namespace Atom.GraphProcessor
         {
             "set" => $"修改 #{edits[0].id} · {edits[0].parameter ?? "value"}",
             "setMany" => $"批量修改 {edits[0].parameter}",
-            "layout" => "自动布局", "replace" => "替换节点", "insert" => "插入节点",
+            "insert" => "插入节点",
             "move" => "移动节点", "add" => "添加节点", "remove" => "删除节点",
             "addDynamicPort" or "addInstancePort" => "添加端口", "removeDynamicPort" or "removeInstancePort" => "移除端口",
             "connect" => "连接端口", "disconnect" => "断开连接", _ => "编辑图"
@@ -79,9 +79,10 @@ namespace Atom.GraphProcessor
                 if (!keepHistory || validate != null)
                 {
                     Result.Report = GraphWorkflow.Inspect(graph, false);
+                    Result.Report.issues.RemoveAll(issue => issue.code == "NodeRejected" || issue.code == "InvalidParameter");
                     if (registry != null)
                         foreach (var n in graph.Nodes.Values)
-                            if (!GraphCapabilities.Accepts(graph, n.Model)) Result.Report.Error("UnknownNode", "节点未注册。", GraphWorkflow.Id(n.ID));
+                            if (GraphCapabilities.Rule(graph, n.Model) == null && registry.Find(n.ModelType) == null) Result.Report.Error("UnknownNode", "节点未注册。", GraphWorkflow.Id(n.ID));
                 }
                 if (!Result.Report.IsValid) return Reject();
                 for (index = 0; index < edits.Length; index++)
@@ -112,7 +113,7 @@ namespace Atom.GraphProcessor
                     // 校验器只能读取工作图，不能利用外层命令的写入权限。
                     var pending = graph.ActiveChanges;
                     graph.ActiveChanges = null;
-                    try { Result.Report = validate(graph) ?? throw new InvalidOperationException("校验器未返回报告。"); }
+                    try { Result.Report = validate(graph.ValidationCopy()) ?? throw new InvalidOperationException("校验器未返回报告。"); }
                     finally { graph.ActiveChanges = pending; }
                 }
                 if (!Result.Report.IsValid) return Reject();
@@ -192,29 +193,21 @@ namespace Atom.GraphProcessor
 
         private void Disconnect(BaseConnectionProcessor edge)
         {
-            if (keepHistory) Detach(edge, requireOriginal: true);
-            else graph.Disconnect(edge);
-        }
-
-        private Action Detach(BaseConnectionProcessor edge, bool requireOriginal = false)
-        {
+            if (!keepHistory) { graph.Disconnect(edge); return; }
             int index = graph.ConnectionIndex(edge), raw = graph.Model.connections.IndexOf(edge.Model);
             int from = edge.FromPort.m_Connections.IndexOf(edge), to = edge.ToPort.m_Connections.IndexOf(edge);
             var output = edge.FromPort;
             var input = edge.ToPort;
             long edgeId = edge.ID;
-            void Restore()
+            Record(() =>
             {
-                // 替换节点允许显式重映射，普通断线撤销只能重新连接原端口。
-                if (requireOriginal && (edge.ID != edgeId || edge.FromPort != output || edge.ToPort != input ||
+                if (edge.ID != edgeId || edge.FromPort != output || edge.ToPort != input ||
                     !graph.Nodes.TryGetValue(edge.FromNodeID, out var source) || source.GetPort(edge.FromPortName) != output ||
-                    !graph.Nodes.TryGetValue(edge.ToNodeID, out var target) || target.GetPort(edge.ToPortName) != input))
+                    !graph.Nodes.TryGetValue(edge.ToNodeID, out var target) || target.GetPort(edge.ToPortName) != input)
                     throw new InvalidOperationException("原连线或端口身份已变化，拒绝恢复。");
                 graph.RestoreConnection(edge, index, raw, from, to);
-            }
-            Record(Restore);
+            });
             graph.Disconnect(edge);
-            return Restore;
         }
 
         private void Edit(GraphEdit edit, GraphReport report)
@@ -326,7 +319,7 @@ namespace Atom.GraphProcessor
                 Move(after);
             }
             else if (edit.op == "set" && edit.HasValue) Set(node.Definition ?? registry?.Find(node.ModelType), node.Model);
-            else throw new ArgumentException("未知操作或参数错误，支持 add、remove、move、set、connect、disconnect、setMany、insert、replace、layout。");
+            else throw new ArgumentException("未知操作或参数错误，支持 add、remove、move、set、connect、disconnect、setMany、insert。");
 
             void Set(GraphNodeRegistry.Definition entry, GraphNodeData model)
             {
@@ -339,16 +332,17 @@ namespace Atom.GraphProcessor
                     var before = parameter.Read(model);
                     if (GraphRuntimeUtil.SameValue(before, after)) return;
                     var previous = GraphRuntimeUtil.CloneValue(before);
-                    void Write(object value)
+                    void Write(object value, bool restoring = false)
                     {
                         var title = node.Title;
-                        node.SetParameter(parameter, value);
+                        node.ApplyParameter(parameter, value, restoring);
                         if (graph.ActiveChanges == null) return;
                         graph.ActiveChanges.Fields.Add((node.ID, parameter.Name));
                         graph.ActiveChanges.Titles |= title != node.Title;
                     }
-                    Record(() => Write(GraphRuntimeUtil.CloneValue(previous)));
+                    Record(() => Write(GraphRuntimeUtil.CloneValue(previous), true));
                     Write(after);
+                    GraphCapabilities.RequireAccepted(graph, model);
                 }
             }
         }

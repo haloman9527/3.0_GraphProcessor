@@ -96,11 +96,20 @@ namespace Atom.GraphProcessor
         // 注册参数变更后允许节点更新标题等派生显示信息。
         public virtual void OnParameterChanged(string name) { }
 
-        public virtual void SetParameter(GraphNodeRegistry.Parameter parameter, object value)
+        public virtual void SetParameter(GraphNodeRegistry.Parameter parameter, object value) => WriteParameter(parameter, value, false);
+
+        internal void ApplyParameter(GraphNodeRegistry.Parameter parameter, object value, bool restoring)
+        {
+            if (restoring) WriteParameter(parameter, value, true);
+            else SetParameter(parameter, value);
+        }
+
+        private void WriteParameter(GraphNodeRegistry.Parameter parameter, object value, bool restoring)
         {
             GraphEditSession.RequireWrite(Owner);
             RequireEditable();
-            parameter.Set(Model, value);
+            if (restoring) parameter.Restore(Model, value);
+            else parameter.Set(Model, value);
             RefreshConditions();
             if (parameter.MemberName != null) OnPropertyChanged(parameter.MemberName);
             OnParameterChanged(parameter.Name);
@@ -181,8 +190,11 @@ namespace Atom.GraphProcessor
         public BaseGraphProcessor Owner
         {
             get => m_Owner;
-            internal set => m_Owner = value;
+            internal set { m_Owner = value; IsDetached = value == null; }
         }
+
+        // 从未入图的独立样例仍可预览，已移除的节点必须等到重新入图。
+        public bool IsDetached { get; private set; }
 
         public int Index
         {

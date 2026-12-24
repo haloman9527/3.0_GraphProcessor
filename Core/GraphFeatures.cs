@@ -71,6 +71,7 @@ namespace Atom.GraphProcessor
         public GraphFeatures Features { get; } = GraphFeatures.Defaults();
         public GraphNodeRegistry Configure(Action<GraphFeatures> configure)
         {
+            EnsureMutable();
             configure(Features);
             return this;
         }
@@ -89,11 +90,50 @@ namespace Atom.GraphProcessor
 
     public interface IGraphDocumentReader
     {
-        BaseGraphProcessor Read(GraphDocumentV3 document, GraphNodeRegistry definitions);
+        Type DataType { get; }
+        string Encode(GraphData data);
+        GraphData Decode(string payload);
+        BaseGraphProcessor CreateProcessor(Graph model);
     }
 
+    // 图级载荷由业务显式编码，文档不提供 CLR 类型名或反射构造入口。
     public sealed class GraphDocumentReader<T> : IGraphDocumentReader where T : GraphData, new()
     {
-        public BaseGraphProcessor Read(GraphDocumentV3 document, GraphNodeRegistry definitions) => document.Build<T>(definitions);
+        private readonly Func<T,string> encode;
+        private readonly Func<string,T> decode;
+        private readonly Func<Graph,BaseGraphProcessor> create;
+        public Type DataType => typeof(T);
+
+        public GraphDocumentReader(Func<T,string> encode = null, Func<string,T> decode = null,
+            Func<Graph,BaseGraphProcessor> create = null)
+        {
+            if ((encode == null) != (decode == null)) throw new ArgumentException("图业务数据必须同时提供编码和解码。");
+            this.encode = encode;
+            this.decode = decode;
+            this.create = create;
+        }
+
+        private void CheckCodec()
+        {
+            if (encode == null && GraphRuntimeUtil.HasInstanceFields(typeof(T)))
+                throw new NotSupportedException($"{typeof(T).Name} 包含业务字段，请提供图数据编解码器或保存原生资产。");
+        }
+
+        public string Encode(GraphData data)
+        {
+            CheckCodec();
+            if (encode == null) return null;
+            return encode((T)data) ?? throw new FormatException("图业务数据编码为空。");
+        }
+
+        public GraphData Decode(string payload)
+        {
+            CheckCodec();
+            if (decode == null && payload == null) return new T();
+            if (payload == null || decode == null) throw new FormatException("图业务数据与当前声明不匹配。");
+            return decode(payload) ?? throw new FormatException("图业务数据解码为空。");
+        }
+
+        public BaseGraphProcessor CreateProcessor(Graph model) => create == null ? model.CreateProcessor() : create(model);
     }
 }

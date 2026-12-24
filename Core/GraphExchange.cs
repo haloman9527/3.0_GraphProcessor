@@ -12,6 +12,9 @@ namespace Atom.GraphProcessor
     // 格式只接收独立的拓扑快照。文件选择、差异确认和提交由宿主负责。
     public sealed class GraphExchangeFormats
     {
+        private bool frozen;
+        internal void Freeze() => frozen = true;
+
         public sealed class Format
         {
             public string Id { get; }
@@ -39,6 +42,7 @@ namespace Atom.GraphProcessor
         public void Register(string id, string title, string extension, Func<GraphReport, string> export = null,
             Func<GraphReport, string, IReadOnlyList<GraphEdit>> import = null)
         {
+            if (frozen) throw new InvalidOperationException("图配置已经冻结。");
             if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(title) || title.Contains("/") ||
                 formats.Exists(f => f.Id == id || f.Title == title)) throw new ArgumentException("格式标识和标题必须有效且唯一。");
             if (string.IsNullOrEmpty(extension) || !extension.All(char.IsLetterOrDigit))

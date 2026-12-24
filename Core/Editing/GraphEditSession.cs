@@ -356,6 +356,7 @@ namespace Atom.GraphProcessor
             RequireIdle();
             if (edits == null || edits.Count == 0) return GraphTransaction.Rejected("事务不能为空。");
             var before = GraphWorkflow.Inspect(Graph);
+            before.issues.RemoveAll(issue => issue.code == "NodeRejected" || issue.code == "InvalidParameter");
             if (!before.IsValid) return new GraphEditResult { Report = before };
             if (edits != null && edits.Any(e => e != null && !e.Matches(Graph)))
             {
@@ -365,10 +366,7 @@ namespace Atom.GraphProcessor
             BaseGraphProcessor copy;
             try
             {
-                var model = GraphRuntimeUtil.Clone(Graph.Model);
-                copy = Graph.CreatePreviewProcessor(model);
-                if (copy == null || !ReferenceEquals(copy.Model, model) || copy.GetType() != Graph.GetType())
-                    throw new InvalidOperationException("预览处理器必须使用独立的图副本和原处理器类型。");
+                copy = Graph.ValidationCopy();
             }
             catch (Exception ex)
             {
@@ -381,7 +379,7 @@ namespace Atom.GraphProcessor
             if (failure != null) return failure;
             var command = new GraphEditCommand(copy, translated, validate, false);
             command.Execute();
-            if (command.Result.Graph != null) command.Result.Diff = GraphDiff.Between(before, GraphWorkflow.Inspect(copy));
+            if (command.Result.Graph != null) command.Result.Diff = GraphDiff.Between(before, GraphWorkflow.Inspect(copy), useDisplayRules: false);
             return command.Result;
         }
 

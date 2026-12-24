@@ -113,7 +113,7 @@ namespace Atom.GraphProcessor.Editors
             {
                 if (filter != 2) foreach (var issue in report.issues) Issue(issue, true);
                 if (filter != 1) foreach (var issue in report.warnings) Issue(issue, false);
-                var reason = window.Document.SaveBlockReason();
+                var reason = window.Document.SaveBlockReason(alreadyValidated: true);
                 if (filter == 0 && reason != null && !report.issues.Any(i => i.message == reason)) Row(null, "保存", reason, false);
             }
             if (list.contentContainer.childCount == 0)

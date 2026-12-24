@@ -69,7 +69,7 @@ namespace Atom.GraphProcessor.Editors
         private bool Conflicted => sourceVersion != AssetVersion() ||
             (window.UnityGraphAsset && EditorUtility.IsPersistent(window.UnityGraphAsset) && EditorUtility.IsDirty(window.UnityGraphAsset));
 
-        internal string SaveBlockReason(bool newFile = false)
+        internal string SaveBlockReason(bool newFile = false, bool alreadyValidated = false)
         {
             if (window.GraphProcessor == null) return "尚未打开图。";
             var session = window.EditDocument.Session;
@@ -88,6 +88,7 @@ namespace Atom.GraphProcessor.Editors
             if (window.GraphProcessor.NodeDefinitions != null)
                 foreach (var node in window.GraphProcessor.Nodes.Values)
                     if (!GraphCapabilities.Accepts(window.GraphProcessor, node.Model)) return $"节点 {node.ID} 未在当前图注册，请检查资产类型。";
+            if (alreadyValidated) return null;
             var validation = window.GraphProcessor.ValidateModel();
             return validation.HasIssues ? validation.Messages[0] : null;
         }
@@ -138,9 +139,7 @@ namespace Atom.GraphProcessor.Editors
                 document.Graph.CapturePortSnapshots();
                 var snapshot = GraphProcessorEditorUtil.Clone(model);
                 document.Graph.ValidateSnapshot(snapshot);
-                if (snapshot.nodes.Count != model.nodes.Count || snapshot.connections.Count != model.connections.Count ||
-                    snapshot.variables?.Count != model.variables.Count || snapshot.groups?.Count != model.groups.Count ||
-                    snapshot.notes?.Count != model.notes.Count || GraphValidationUtil.Validate(snapshot).HasIssues)
+                if (GraphValidationUtil.Validate(snapshot).HasIssues)
                     throw new InvalidOperationException("序列化副本未通过校验，保留原资产。");
                 if (revision != document.Revision) throw new InvalidOperationException("生成快照期间工作图已变化。");
                 if (path == null) WriteExisting(snapshot);
@@ -182,6 +181,7 @@ namespace Atom.GraphProcessor.Editors
             try
             {
                 asset.SaveGraph(snapshot);
+                window.GraphProcessor.ValidateSnapshot(asset.LoadGraph());
                 if (!target) return;
                 EditorUtility.SetDirty(target);
                 if (!EditorUtility.IsPersistent(target)) throw new IOException("目标资产尚未写入磁盘。");
@@ -220,10 +220,12 @@ namespace Atom.GraphProcessor.Editors
                 if (asset.GraphType != snapshot.data?.GetType()) throw new InvalidOperationException("资产类型与工作图不匹配。");
                 copy.name = Path.GetFileNameWithoutExtension(path);
                 asset.SaveGraph(snapshot);
+                window.GraphProcessor.ValidateSnapshot(asset.LoadGraph());
                 AssetDatabase.CreateAsset(copy, temp);
                 if (AssetDatabase.GetAssetPath(copy) != temp) throw new IOException("创建临时资产失败。");
                 AssetDatabase.SaveAssetIfDirty(copy);
                 if (EditorUtility.IsDirty(copy)) throw new IOException("写入临时资产失败。");
+                window.GraphProcessor.ValidateSnapshot(asset.LoadGraph());
                 var reason = AssetDatabase.MoveAsset(temp, path);
                 if (!string.IsNullOrEmpty(reason)) throw new IOException(reason);
                 return asset;
