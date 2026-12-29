@@ -26,7 +26,7 @@ namespace Atom.GraphProcessor.Editors
             if (window.GraphProcessor.NodeDefinitions == null || !(evt.target is VisualElement target)) return;
             var edge = (target as BaseConnectionView ?? target.GetFirstAncestorOfType<BaseConnectionView>())?.ViewModel;
             var point = evt.mousePosition;
-            if (edge != null && edge.Model.data == null)
+            if (window.Library != null && edge != null && edge.Model.data == null)
                 evt.menu.AppendAction("在线上插入…", _ => window.Library.OpenInsertion(edge, point));
         }
 

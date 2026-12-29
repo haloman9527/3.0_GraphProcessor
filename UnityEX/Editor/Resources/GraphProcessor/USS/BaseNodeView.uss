@@ -115,3 +115,7 @@
 
 .bp-card .gp-category { margin-right: 12px; color: #dce0e6; }
 .bp-card .bp-body { position: absolute; left: 0; right: 0; top: 0; bottom: 0; overflow: hidden; border-radius: 0 0 9px 9px; }
+.bp-card .gp-node-detail { margin: 1px 12px; padding: 0; max-width: 228px; font-size: 12px; color: #c4cbd5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bp-card .gp-node-detail.gp-active { color: #80e9a8; }
+.bp-card.gp-projection #title-label { max-width: 158px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bp-card.gp-projection .port:disabled { opacity: 1; }

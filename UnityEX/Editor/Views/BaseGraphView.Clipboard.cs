@@ -40,6 +40,7 @@ namespace Atom.GraphProcessor.Editors
 
         public void CutSelectionToClipboard()
         {
+            if (Context.Session.IsReadOnly) return;
             if (selection.Count == 0)
                 return;
 
@@ -52,6 +53,7 @@ namespace Atom.GraphProcessor.Editors
 
         public void DuplicateSelection()
         {
+            if (Context.Session.IsReadOnly) return;
             if (selection.Count == 0)
                 return;
 
@@ -61,6 +63,7 @@ namespace Atom.GraphProcessor.Editors
 
         public void PasteClipboard()
         {
+            if (Context.Session.IsReadOnly) return;
             var plan = PreparePaste(true);
             if (plan == null) return;
 

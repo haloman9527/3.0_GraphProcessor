@@ -43,7 +43,7 @@ namespace Atom.GraphProcessor.Editors
             row.RegisterCallback<KeyDownEvent>(e =>
             {
                 if (e.target != row) return;
-                if (e.keyCode == KeyCode.F2) RenameVariable(item.id);
+                if (inspectorBody != null && e.keyCode == KeyCode.F2) RenameVariable(item.id);
                 else if (e.keyCode == KeyCode.Delete) DeleteVariable(item.id);
                 else if (e.keyCode == KeyCode.Return) SelectVariable(item.id);
                 else return;
@@ -51,7 +51,7 @@ namespace Atom.GraphProcessor.Editors
             });
             row.AddManipulator(new ContextualMenuManipulator(e =>
             {
-                e.menu.AppendAction("重命名  F2", _ => RenameVariable(item.id));
+                if (inspectorBody != null) e.menu.AppendAction("重命名  F2", _ => RenameVariable(item.id));
                 e.menu.AppendAction("创建读取节点", _ => PlaceVariable(item, false, window.GraphView.worldBound.center));
                 if (!item.readOnly && GraphCapabilities.AllowsVariables(window.GraphProcessor, true))
                     e.menu.AppendAction("创建写入节点", _ => PlaceVariable(item, true, window.GraphView.worldBound.center));
@@ -167,7 +167,7 @@ namespace Atom.GraphProcessor.Editors
         private void RenameVariable(string id)
         {
             SelectVariable(id);
-            var field = inspectorBody.Q<TextField>("VariableName");
+            var field = inspectorBody?.Q<TextField>("VariableName");
             field?.Focus();
             field?.SelectAll();
         }
@@ -194,8 +194,7 @@ namespace Atom.GraphProcessor.Editors
             if (blackboard == null) return;
             refreshVariables?.Pause();
             refreshVariables = null;
-            window.Panels.SelectBaseTab(-1);
-            if (!showBlackboard) window.Panels.ToggleBlackboard();
+            if (!showBlackboard) window.Panels.ShowBlackboard();
             onlyUnused = false;
             blackboardFoldout.Q("UnusedOnly").RemoveFromClassList("current");
             foldedScopes.Remove(ScopeLabel(item.scope));

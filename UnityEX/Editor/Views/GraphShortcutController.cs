@@ -63,6 +63,7 @@ namespace Atom.GraphProcessor.Editors
         private bool HandleDocumentShortcut(KeyDownEvent evt)
         {
             if (window.Context == null || !(evt.ctrlKey || evt.commandKey) || evt.altKey) return false;
+            if (window.IsReadOnlyProjection) return false;
             var key = evt.keyCode;
             if (key != KeyCode.S && key != KeyCode.Z && key != KeyCode.Y) return false;
             bool saveAs = key == KeyCode.S && evt.shiftKey;
@@ -97,9 +98,15 @@ namespace Atom.GraphProcessor.Editors
 
         private void DispatchShortcut(KeyDownEvent evt)
         {
+            if (window.IsReadOnlyProjection)
+            {
+                if (evt.actionKey || evt.keyCode == KeyCode.Delete || evt.keyCode == KeyCode.Backspace ||
+                    evt.keyCode == KeyCode.Space) evt.StopImmediatePropagation();
+                return;
+            }
             if (HandleDocumentShortcut(evt)) return;
             if (window.Context == null) return;
-            if (window.Library.HandleLibraryShortcut(evt)) return;
+            if (window.Library?.HandleLibraryShortcut(evt) == true) return;
             if (window.Panels.HelpVisible)
             {
                 if (evt.keyCode == KeyCode.Escape || evt.keyCode == KeyCode.Return) window.Panels.CloseGraphHelp();
@@ -114,23 +121,22 @@ namespace Atom.GraphProcessor.Editors
                 return;
             }
             if (evt.keyCode == KeyCode.Escape && evt.target is VisualElement grip && grip.ClassListContains("gp-scrub")) return;
-            if (evt.keyCode == KeyCode.Escape && (window.Panels.Focused || window.Panels.OutlineVisible))
+            if (evt.keyCode == KeyCode.Escape && window.Panels.OutlineVisible)
             {
-                if (window.Panels.Focused) window.Panels.ToggleFocus(); else window.Panels.ToggleOutline(false);
+                window.Panels.ToggleOutline(false);
                 evt.StopImmediatePropagation();
                 return;
             }
             for (var field = evt.target as VisualElement; field != null; field = field.parent)
                 if (field is IMGUIContainer || field.ClassListContains("unity-base-text-field") || field.ClassListContains("gp-scrub")) return;
-            if (evt.keyCode == KeyCode.Tab && !evt.shiftKey) { window.Panels.ToggleFocus(); evt.StopImmediatePropagation(); return; }
             if (evt.keyCode == KeyCode.F && !evt.ctrlKey && !evt.commandKey) { window.Panels.FitBlueprint(); evt.StopImmediatePropagation(); return; }
-            if (evt.keyCode == KeyCode.Space && !evt.ctrlKey && !evt.commandKey && !evt.altKey)
+            if (window.CanCreateNode && evt.keyCode == KeyCode.Space && !evt.ctrlKey && !evt.commandKey && !evt.altKey)
             {
                 window.GraphView.OpenNodeMenu();
                 evt.StopImmediatePropagation();
                 return;
             }
-            if (evt.keyCode == KeyCode.F && (evt.ctrlKey || evt.commandKey))
+            if (window.HasOutline && evt.keyCode == KeyCode.F && (evt.ctrlKey || evt.commandKey))
             {
                 window.Panels.FindNode();
                 evt.StopImmediatePropagation();

@@ -51,14 +51,15 @@ namespace Atom.GraphProcessor.Editors
 
         private void OnWorkspaceChange(GraphChangeSet change)
         {
-            if (!showBlackboard || !change.FullRefresh && !change.NodesChanged && change.Variables.Count == 0) return;
+            if (blackboard == null || !change.FullRefresh && !change.NodesChanged && change.Variables.Count == 0) return;
+            if (!showBlackboard && selectedVariable == null) return;
             if (change.Action == GraphEditAction.Preview || !blackboard.NeedsRefresh())
             {
                 // 拖动时仅更新两个值框，保留正在捕获指针的手柄。
                 if (selectedVariable != null && FindVariable(selectedVariable) is GraphVariable item)
                 {
                     Sync(variableList.Q("Inline-" + selectedVariable));
-                    Sync(inspectorBody.Q("VariableDefault"));
+                    Sync(inspectorBody?.Q("VariableDefault"));
                     void Sync(VisualElement field) => SyncVariableValue(field, item);
                 }
                 if (change.Action != GraphEditAction.Preview) blackboard.SyncMounted(SyncVariableValue);
@@ -120,7 +121,7 @@ namespace Atom.GraphProcessor.Editors
         internal void RefreshBlackboardList()
         {
             if (variableList == null || window.GraphProcessor == null) return;
-            if (!showBlackboard) return;
+            if (!showBlackboard && selectedVariable == null) return;
             var query = variableSearch.value?.Trim() ?? "";
             bool Match(string value) => value.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
             var counts = blackboard.BeginRefresh();

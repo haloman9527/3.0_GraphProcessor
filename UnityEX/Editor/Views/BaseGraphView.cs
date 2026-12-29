@@ -130,6 +130,7 @@ namespace Atom.GraphProcessor.Editors
 
         public override void BuildContextualMenu(ContextualMenuPopulateEvent evt)
         {
+            if (Context?.Session.IsReadOnly == true) return;
             var element = evt.target as VisualElement;
             var port = (element as BasePortView ?? element?.GetFirstAncestorOfType<BasePortView>())?.ViewModel;
             if (port != null && (port.IsPlaceholder || ViewModel.QuarantinedConnections.Any(e => e.FromPort == port || e.ToPort == port)))
@@ -250,6 +251,7 @@ namespace Atom.GraphProcessor.Editors
 
         public override List<Port> GetCompatiblePorts(Port startPortView, NodeAdapter nodeAdapter)
         {
+            if (Context?.Session.IsReadOnly == true) return new List<Port>();
             var result = new List<Port>();
             if (!(startPortView is BasePortView portView))
                 return result;
@@ -433,6 +435,7 @@ namespace Atom.GraphProcessor.Editors
 
         public override EventPropagation DeleteSelection()
         {
+            if (Context?.Session.IsReadOnly == true) return EventPropagation.Stop;
             if (!selection.Exists(item => item is GroupView)) return base.DeleteSelection();
 
             // GraphView 默认会递归收集组内节点和连线。删除分组时只提交显式选中的元素，节点关联线由删除命令处理。

@@ -16,7 +16,7 @@ namespace Atom.GraphProcessor.Editors
         {
             if (create == null) throw new ArgumentNullException(nameof(create));
             return GraphEditorExtensions.RegisterPanel<T>("debug", "调试", (window, body) =>
-                new GraphDebugPanel(window, body, graph => create((T)graph)), right: true, icon: "bolt");
+                new GraphDebugPanel(window, body, graph => create((T)graph)), right: true, toolbar: true, icon: "bolt");
         }
 
         private readonly IGraphWorkspace window;

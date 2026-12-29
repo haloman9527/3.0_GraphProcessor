@@ -72,6 +72,14 @@ namespace Atom.GraphProcessor.Editors
             BringToFront();
         }
 
+        protected Label AddDetail(string value, string elementName = null)
+        {
+            var detail = new Label(value) { name = elementName, tooltip = value, enableRichText = false, pickingMode = PickingMode.Ignore };
+            detail.AddToClassList("gp-node-detail");
+            controls.Add(detail);
+            return detail;
+        }
+
         public virtual bool CheckDrawControls()
         {
             return controls.childCount > 0;

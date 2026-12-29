@@ -68,8 +68,8 @@ namespace Atom.GraphProcessor
         public string FaultReason { get; private set; }
         public bool IsFaulted => FaultReason != null;
         public bool IsDirty => IsFaulted || previewDirty || externalDirty || CurrentStateId != SavedStateId || group?.Commands.Items.Count > 0;
-        public bool CanUndo => !IsFaulted && !IsDisposed && !IsEditing && !IsApplying && history.CanUndo();
-        public bool CanRedo => !IsFaulted && !IsDisposed && !IsEditing && !IsApplying && history.CanRedo();
+        public bool CanUndo => !IsReadOnly && !IsFaulted && !IsDisposed && !IsEditing && !IsApplying && history.CanUndo();
+        public bool CanRedo => !IsReadOnly && !IsFaulted && !IsDisposed && !IsEditing && !IsApplying && history.CanRedo();
         public int UndoCount => history.UndoCount;
         public int RedoCount => history.RedoCount;
         public string UndoDescription => history.GetUndoDescriptions().LastOrDefault();
@@ -97,6 +97,7 @@ namespace Atom.GraphProcessor
 
         private void RequireIdle()
         {
+            if (IsReadOnly) throw new InvalidOperationException("只读图不支持编辑。");
             if (IsFaulted) throw new InvalidOperationException(FaultReason);
             if (Blocked || IsEditing) throw new InvalidOperationException("请先结束当前编辑。");
         }
@@ -306,6 +307,7 @@ namespace Atom.GraphProcessor
         public CommandResult Execute(ICommand command)
         {
             if (command == null) throw new ArgumentNullException(nameof(command));
+            if (IsReadOnly) return Fail("只读图不支持编辑。");
             if (IsFaulted) return Fail(FaultReason);
             if (Blocked || gesture != null) return Fail("请先结束当前编辑。");
             var objects = group?.Objects ?? new Reservation();

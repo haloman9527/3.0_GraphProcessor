@@ -172,7 +172,56 @@ rules.RegisterExplicit<GameObject, IDamageable>("combat.damageable.v1", "获取�
 
 组合命令在失败时反向补偿已完成的操作，宿主自定义命令负责自行恢复失败步骤的内部修改。回滚、撤销或重做失败时检查 `Session.IsFaulted` 和 `FaultReason`。此时保存与继续编辑均被阻止，保留原资产，关闭工作副本后重新加载上次保存的版本。未保存的内容不会自动恢复。
 
+## 独立只读预览
+
+在 Unity 的 Project 窗口右键图资产，选择「Atom Graph → 只读预览」。在 Editor 代码中引入 `Atom.GraphProcessor.Editors` 后也可以直接打开。预览与编辑窗口可以同时查看同一张图，分别管理选择和视口。预览只显示快照，不创建编辑会话，不执行图逻辑，也不挂载业务编辑器和可写控件。
+
+```csharp
+// asset 可替换为 Graph 或 BaseGraphProcessor。查看尚未保存的工作图时传入处理器。
+var preview = GraphPreviewWindow.Open(asset);
+preview.Refresh();
+
+// 其他模块只需提供稳定的节点 ID、标题、位置和连线。详情和端口名称可省略。
+var data = new GraphPreviewData("任务流程")
+    .AddNode(1, "准备", new Vector2(0, 0), "检查材料")
+    .AddNode(2, "执行", new Vector2(300, 0))
+    .Connect(1, 2, "完成", "开始");
+var window = GraphPreviewWindow.Open(data);
+data.AddNode(3, "结束", new Vector2(600, 0)).Connect(2, 3);
+window.Refresh();
+```
+
+默认按实例复用预览窗口。传入 `GraphWindowMode.PerType` 可按类型复用，自建的 `GraphPreviewData` 共用同一类型。再次打开或点击「刷新」会重新读取源数据。模块需要替换整张图时调用 `window.Refresh(newData)`，保留视口和仍存在的选中节点。重复 ID、无效坐标和缺失端点会抛出 `ArgumentException`，原预览保持不变。脚本重载后资产可以继续刷新，内存图保留最后一份快照，需要模块重新绑定数据源。
+
+## 编辑器功能配置
+
+在业务窗口中重写 `ConfigureEditor`。普通编辑窗口默认启用检查器、节点库和节点大纲。每次绑定图时读取配置，未启用的面板不会注册到工具栏、菜单和快捷键，也不会从布局中打开。原有停靠偏好保留到下次启用。
+
+```csharp
+protected override void ConfigureEditor(GraphEditorOptions options)
+{
+    options.Inspector = true;
+    options.NodeLibrary = false;
+    options.Outline = false;
+}
+```
+
+禁用节点库会同时移除普通画布的添加节点、端口搜索和在线上插入入口。可编辑投影仍使用业务窗口自己的创建逻辑。投影图在 `ConfigureEditor` 中设置 `Title` 和 `Icon`，重写 `BuildToolBar` 时先调用 `base.BuildToolBar()`，再追加业务按钮。
+
+只读投影保留原生工具栏、图标与图名。启用检查器后，菜单和工具栏均提供「检查器」开关。右键 Tab 可停靠左侧、停靠右侧或关闭，也可拖动换侧。只读布局与可编辑布局分别保存。
+
+两种模式共用检查器构建流程和属性绘制回调。只读模式在构建后统一调用 `inspectorBody.contentContainer.SetEnabled(false)`，保留调宽和滚动操作。动态添加的自定义控件继承禁用状态。框架同时限制画布编辑、保存和编辑会话写入。自定义绘制应只读取数据，避免在绘制回调里直接修改业务对象。
+
 ## Unity 编辑器窗口
+
+每次调用 `Open` 时可以指定窗口复用方式。双击资产、打开子图和省略模式时默认按实例打开。
+
+```csharp
+BaseGraphWindow.Open(asset, GraphWindowMode.PerInstance); // 每个资源实例一个窗口
+BaseGraphWindow.Open(asset, GraphWindowMode.PerType);     // 同类资源共用一个窗口
+```
+
+两种模式都优先聚焦目标实例的已有窗口。按类型打开其他资源时，匹配具体资产类型和图模型类型。内存图按模型类型单独复用。已有多个同类窗口时优先使用当前聚焦的匹配窗口，其他窗口保持打开。切图前会检查未保存修改，取消时返回 `null` 并保留原文档。
 
 业务窗口可调用 `PingNode(id)` 将节点居中并短暂高亮，目标不存在时返回 false。使用 `CreateNodeLink(id)` 创建导航按钮，单击保留选择、缩放与检查器，双击选中并显示目标属性。黑板引用计数单击依次定位，双击选中全部引用。
 

@@ -43,6 +43,7 @@ namespace Atom.GraphProcessor.Editors
                     button = BlueprintArt.ActionButton("Extension-" + entry.Id, entry.Icon, entry.Title,
                         () => Invoke(entry, page), 41 + 13 * entry.Title.Length);
                     button.AddToClassList("gp-extension-action");
+                    if (page != null) page.Toggle = button;
                     window.ToolbarLeft.Add(button);
                 }
                 items.Add((entry, button, page));
@@ -69,7 +70,7 @@ namespace Atom.GraphProcessor.Editors
             if (!Enabled(entry)) return;
             Run(() =>
             {
-                if (page != null) panels.OpenPage(page, entry.Right);
+                if (page != null) panels.TogglePage(page);
                 else entry.Execute(window);
             });
             Refresh();
@@ -83,7 +84,6 @@ namespace Atom.GraphProcessor.Editors
                 if (Ready && page?.Active == true) page.Draw();
                 if (button == null) continue;
                 button.SetEnabled(Enabled(entry));
-                button.EnableInClassList("gp-active", page?.Active == true);
             }
         }
 
@@ -96,7 +96,7 @@ namespace Atom.GraphProcessor.Editors
                 else menu.AddDisabledItem(title);
             }
             foreach (var (entry, _, page) in items)
-                Item("扩展/" + entry.Title, Enabled(entry), page?.Active == true, () => Invoke(entry, page));
+                Item("扩展/" + entry.Title, Enabled(entry), page?.Open == true, () => Invoke(entry, page));
             var formats = document.Graph?.NodeDefinitions?.Formats;
             if (formats == null) return;
             foreach (var format in formats.Entries)

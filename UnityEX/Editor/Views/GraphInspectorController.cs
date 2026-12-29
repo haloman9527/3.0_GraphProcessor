@@ -30,7 +30,7 @@ namespace Atom.GraphProcessor.Editors
         {
             // 框选、粘贴和切换节点会连续改变选择，等本轮操作结束后只构建一次属性面板。
             if (source != window.GraphView || inspectorBody == null || inspectorRefresh != null) return;
-            if (!window.SelectionTools.Tracing && !GraphProcessorEditorSettings.InspectorActive.Value) return;
+            if (!window.SelectionTools.Tracing && !window.Panels.InspectorVisible) return;
             inspectorRefresh = window.rootVisualElement.schedule.Execute(() =>
             {
                 inspectorRefresh = null;
@@ -49,10 +49,11 @@ namespace Atom.GraphProcessor.Editors
         {
             CancelInspectorRefresh();
             if (window.GraphView != null) window.SelectionTools.RefreshTrace();
-            if (inspectorBody == null || window.GraphView == null || !GraphProcessorEditorSettings.InspectorActive.Value)
+            if (inspectorBody == null || window.GraphView == null || !window.Panels.InspectorVisible)
                 return;
 
             DisposeProperties();
+            inspectorBody.Unbind();
             inspectorBody.Clear();
             var selectedCount = window.GraphView.selection.Count;
             if (selectedCount != 0) window.Variables.ClearVariableSelection();
@@ -62,10 +63,7 @@ namespace Atom.GraphProcessor.Editors
             window.Toolbar.RefreshBreadcrumbs();
             if (selectedCount == 0)
             {
-                var graphInfo = new Label($"节点  {window.GraphProcessor?.Model?.nodes?.Count ?? 0}\n连线  {window.GraphProcessor?.Model?.connections?.Count ?? 0}\n分组  {window.GraphProcessor?.Model?.groups?.Count ?? 0}\n便签  {window.GraphProcessor?.Model?.notes?.Count ?? 0}");
-                graphInfo.style.whiteSpace = WhiteSpace.Normal;
-                graphInfo.style.color = new Color(0.82f, 0.86f, 0.95f, 0.95f);
-                inspectorBody.Add(graphInfo);
+                window.DrawGraphProperties(inspectorBody);
                 return;
             }
 
@@ -135,9 +133,36 @@ namespace Atom.GraphProcessor.Editors
                 else if (item is StickyNoteView note)
                     inspectorBody.Add(new Label(note.ViewModel.Title));
                 else if (item is BaseConnectionView connection)
-                    inspectorBody.Add(new Label($"{connection.ViewModel.FromNodeID}:{connection.ViewModel.FromPortName} -> {connection.ViewModel.ToNodeID}:{connection.ViewModel.ToPortName}"));
+                {
+                    title.RemoveFromHierarchy();
+                    window.DrawConnectionProperties(connection, inspectorBody);
+                }
             }
 
+        }
+
+        internal static VisualElement CreateSectionHeader(string heading, bool first, string icon)
+        {
+            var header = new VisualElement();
+            header.AddToClassList("gp-section");
+            if (first) header.AddToClassList("bp-first");
+            header.Add(BlueprintArt.Glyph(icon, 16, "#96a7bd"));
+            header.Add(new Label(heading));
+            return header;
+        }
+
+        internal void AddGraphProperties(VisualElement inspectorBody)
+        {
+            var graphInfo = new Label($"节点  {window.GraphProcessor?.Model?.nodes?.Count ?? 0}\n连线  {window.GraphProcessor?.Model?.connections?.Count ?? 0}\n分组  {window.GraphProcessor?.Model?.groups?.Count ?? 0}\n便签  {window.GraphProcessor?.Model?.notes?.Count ?? 0}");
+            graphInfo.style.whiteSpace = WhiteSpace.Normal;
+            graphInfo.style.color = new Color(0.82f, 0.86f, 0.95f, 0.95f);
+            inspectorBody.Add(graphInfo);
+        }
+
+        internal void AddConnectionProperties(BaseConnectionView connection, VisualElement inspectorBody)
+        {
+            inspectorBody.Add(new Label(connection.GetType().Name) { style = { unityFontStyleAndWeight = FontStyle.Bold, marginTop = 6 } });
+            inspectorBody.Add(new Label($"{connection.ViewModel.FromNodeID}:{connection.ViewModel.FromPortName} -> {connection.ViewModel.ToNodeID}:{connection.ViewModel.ToPortName}"));
         }
 
         // 多选只列出对象身份，不创建属性控件、编辑草稿或子图操作。
@@ -517,11 +542,11 @@ namespace Atom.GraphProcessor.Editors
             void Section(string heading, VisualElement content)
             {
                 if (content.childCount == 0) return;
-                var label = new VisualElement();
-                label.AddToClassList("gp-section");
-                if (content == inputs) label.AddToClassList("bp-first");
+                VisualElement label;
                 if (heading == "关联节点")
                 {
+                    label = new VisualElement();
+                    label.AddToClassList("gp-section");
                     label.AddToClassList("bp-links");
                     var expand = new Button { text = "▼  关联节点" };
                     expand.clicked += () =>
@@ -532,11 +557,7 @@ namespace Atom.GraphProcessor.Editors
                     };
                     label.Add(expand);
                 }
-                else
-                {
-                    label.Add(BlueprintArt.Glyph(heading == "输入参数" ? "graph" : "config", 16, "#96a7bd"));
-                    label.Add(new Label(heading));
-                }
+                else label = CreateSectionHeader(heading, content == inputs, heading == "输入参数" ? "graph" : "config");
                 body.Add(label);
                 body.Add(content);
                 if (content == related) return;

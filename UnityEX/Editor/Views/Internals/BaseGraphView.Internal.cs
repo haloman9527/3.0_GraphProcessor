@@ -33,6 +33,7 @@ namespace Atom.GraphProcessor.Editors
 
         private BaseGraphProcessor viewModel;
         private GraphViewContext context;
+        private Atom.UnityEditors.EditorCoroutine.EditorCoroutine initialization;
         private readonly GraphMiniMapController miniMap;
 
         #endregion
@@ -80,8 +81,8 @@ namespace Atom.GraphProcessor.Editors
             this.RegisterCallback<MouseCaptureOutEvent>(_ => shiftClickNode = null);
             this.RegisterCallback<PointerCancelEvent>(_ => shiftClickNode = null);
             this.RegisterCallback<KeyDownEvent>(evt => { if (evt.keyCode == KeyCode.Escape) shiftClickNode = null; }, TrickleDown.TrickleDown);
-            this.AddManipulator(new SelectionDragger());
-            this.AddManipulator(new RectangleSelector());
+
+
             this.StretchToParentSize();
 
             // 拖拽过程中实时网格吸附，避免“松手后跳一下”
@@ -102,30 +103,12 @@ namespace Atom.GraphProcessor.Editors
 
         private void OnCanvasClick(ClickEvent evt)
         {
-            if (evt.button != 0 || evt.clickCount != 2 || evt.target != this && evt.target != contentViewContainer)
+            if (!Context.graphWindow.CanCreateNode || evt.button != 0 || evt.clickCount != 2 || evt.target != this && evt.target != contentViewContainer)
                 return;
 
             OpenNodeMenuAt(evt.position);
             evt.StopPropagation();
         }
-
-        /// <summary>
-        /// 根据可见区域更新节点 controls 显示状态（在视图变换后调用，避免定时轮询）。
-        /// 使用 style.display 而非 visible，确保隐藏节点不占布局空间。
-        /// </summary>
-        private void UpdateNodeControlsVisibility()
-        {
-            var viewBound = this.worldBound;
-            foreach (var pair in this.NodeViews)
-            {
-                // Bug 修复：原为 visible = bool，隐藏时元素仍占布局空间；
-                // 改用 style.display 使隐藏元素完全脱离布局流
-                pair.Value.controls.style.display = viewBound.Overlaps(pair.Value.worldBound)
-                    ? DisplayStyle.Flex
-                    : DisplayStyle.None;
-            }
-        }
-
 
         private Rect SnapRectPosition(Rect rect)
         {
@@ -185,12 +168,10 @@ namespace Atom.GraphProcessor.Editors
 
         public void Init()
         {
-            var coroutine = Context.graphWindow.StartCoroutine(InitCoroutine());
-            this.RegisterCallback<DetachFromPanelEvent>(evt =>
-            {
-                Context.graphWindow.StopCoroutine(coroutine);
-                Uninit();
-            });
+            if (!Context.Session.IsReadOnly) this.AddManipulator(new SelectionDragger());
+            else RegisterCallback<ContextualMenuPopulateEvent>(e => e.StopImmediatePropagation(), TrickleDown.TrickleDown);
+            this.AddManipulator(new RectangleSelector());
+            initialization = Context.graphWindow.StartCoroutine(InitCoroutine());
 
             IEnumerator InitCoroutine()
             {
@@ -208,14 +189,13 @@ namespace Atom.GraphProcessor.Editors
                 viewTransform.position = pan;
                 viewTransform.scale = new Vector3(zoom, zoom, 1);
 
-                nodeCreationRequest = NodeCreationRequest;
+                if (Context.graphWindow.CanCreateNode) nodeCreationRequest = NodeCreationRequest;
                 graphViewChanged = OnGraphViewChangedCallback;
                 viewTransformChanged = OnViewTransformChanged;
 
-                yield return Context.graphWindow.StartCoroutine(GenerateNodeViews());
-                yield return Context.graphWindow.StartCoroutine(GenerateConnectionViews());
-                yield return Context.graphWindow.StartCoroutine(GenerateGroupViews());
-                yield return Context.graphWindow.StartCoroutine(GenerateNoteViews());
+                // 各阶段共用一个协程，关闭文档时一并停止分批创建的视图。
+                foreach (var stage in new[] { GenerateNodeViews(), GenerateConnectionViews(), GenerateGroupViews(), GenerateNoteViews() })
+                    while (stage.MoveNext()) yield return stage.Current;
 
                 ViewModel.PropertyChanged += OnViewModelChanged;
 
@@ -233,16 +213,17 @@ namespace Atom.GraphProcessor.Editors
                 ViewModel.GraphEvents.Subscribe<AddNoteEventArgs>(OnNoteAdded);
                 ViewModel.GraphEvents.Subscribe<RemoveNoteEventArgs>(OnNoteRemoved);
 
-                // Bug 修复：协程结束时节点 worldBound 尚未经过一帧布局，延一帧后再刷新可见性
-                // 否则所有节点 controls 因 worldBound == Rect.zero 而被错误隐藏
-                schedule.Execute(() => UpdateNodeControlsVisibility()).ExecuteLater(0);
+                // 视口外的内容由 GraphView 裁剪，保留节点完整布局以便首次显示和缩放定位。
                 OnCreated();
                 schedule.Execute(() => Context.graphWindow.BlueprintReady(this));
             }
         }
 
-        private void Uninit()
+        internal void Uninit()
         {
+            if (initialization == null) return;
+            Context.graphWindow.StopCoroutine(initialization);
+            initialization = null;
             ClearPortCompatibilityPreview();
             if (menuProvider != null)
                 UnityEngine.Object.DestroyImmediate(menuProvider);
@@ -259,7 +240,6 @@ namespace Atom.GraphProcessor.Editors
             });
 
             ViewModel.PropertyChanged -= OnViewModelChanged;
-
             ViewModel.GraphEvents.Unsubscribe<AddNodeEventArgs>(OnNodeAdded);
             ViewModel.GraphEvents.Unsubscribe<RemoveNodeEventArgs>(OnNodeRemoved);
 
@@ -357,6 +337,13 @@ namespace Atom.GraphProcessor.Editors
             nodeView.AddToClassList(nodeProcessor.ModelType.Name);
             nodeView.SetUp(nodeProcessor, this);
             nodeView.Init();
+            if (Context.Session.IsReadOnly)
+            {
+                nodeView.capabilities = Capabilities.Selectable;
+                foreach (var port in nodeView.PortViews.Values) port.SetEnabled(false);
+                foreach (var child in nodeView.hierarchy.Children()) GraphNodePreview.MakeReadOnly(child);
+                nodeView.Query<Button>().ForEach(button => button.SetEnabled(false));
+            }
             return nodeView;
         }
 
@@ -375,6 +362,7 @@ namespace Atom.GraphProcessor.Editors
             this.GroupViews[group.ID] = groupView;
             groupView.SetUp(group, this);
             groupView.Init();
+            if (Context.Session.IsReadOnly) LockDecoration(groupView);
             return groupView;
         }
 
@@ -410,6 +398,7 @@ namespace Atom.GraphProcessor.Editors
                 from.PortViews[connection.FromPortName].Connect(connectionView);
                 to.PortViews[connection.ToPortName].Connect(connectionView);
             }
+            if (Context.Session.IsReadOnly) connectionView.capabilities = Capabilities.Selectable;
             AddElement(connectionView);
             ConnectionViews[connection] = connectionView;
             return connectionView;
@@ -434,12 +423,19 @@ namespace Atom.GraphProcessor.Editors
         }
 
 
+        private static void LockDecoration(GraphElement element)
+        {
+            element.capabilities = Capabilities.Selectable;
+            foreach (var child in element.hierarchy.Children()) GraphNodePreview.MakeReadOnly(child);
+        }
+
         private void AddNoteView(StickyNoteProcessor note)
         {
             var noteView = new StickyNoteView();
             noteView.layer = 2;
             noteView.SetUp(note, this);
             noteView.Init();
+            if (Context.Session.IsReadOnly) LockDecoration(noteView);
             NoteViews[note.ID] = noteView;
             AddElement(noteView);
         }
@@ -618,7 +614,9 @@ namespace Atom.GraphProcessor.Editors
 
         private void OpenNodeMenuAt(Vector2 panelPosition)
         {
-            Context.graphWindow.OpenLibrarySearch(panelPosition);
+            if (!Context.graphWindow.CanCreateNode) return;
+            if (Context.graphWindow.IsProjection) Context.graphWindow.CreateProjectionNode();
+            else Context.graphWindow.OpenLibrarySearch(panelPosition);
         }
 
         private void NodeCreationRequest(NodeCreationContext c)
@@ -630,6 +628,13 @@ namespace Atom.GraphProcessor.Editors
         /// <summary> GraphView发生改变时调用 </summary>
         private GraphViewChange OnGraphViewChangedCallback(GraphViewChange changes)
         {
+            if (Context.Session.IsReadOnly)
+            {
+                changes.elementsToRemove?.Clear();
+                changes.edgesToCreate?.Clear();
+                changes.movedElements?.Clear();
+                return changes;
+            }
             if (changes.movedElements != null)
             {
                 // 当节点移动之后，与之连接的接口重新排序
@@ -728,8 +733,6 @@ namespace Atom.GraphProcessor.Editors
             var key = ViewportKey();
             var pan = viewTransform.position;
             if (key != null) UnityEditor.SessionState.SetVector3(key, new Vector3(pan.x, pan.y, viewTransform.scale.x));
-            // 视图变换后更新节点 controls 可见性（事件驱动，替代原定时轮询）
-            UpdateNodeControlsVisibility();
         }
 
         private void OnMouseMoveRealtimeSnap(MouseMoveEvent evt)
@@ -737,7 +740,7 @@ namespace Atom.GraphProcessor.Editors
             if ((evt.pressedButtons & 1) == 0)
                 return;
 
-            ApplyRealtimeSnapForSelection();
+            if (!Context.Session.IsReadOnly) ApplyRealtimeSnapForSelection();
         }
 
         private void OnMouseUpRealtimeSnap(MouseUpEvent evt)

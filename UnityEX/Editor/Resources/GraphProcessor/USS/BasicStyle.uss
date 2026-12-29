@@ -113,13 +113,13 @@
 #GraphToolbar .unity-toolbar { align-items: center; height: 44px; flex-direction: row; margin: 0; padding: 0; }
 #ToolbarCenter { flex-basis: 0; flex-grow: 1; }
 #ToolbarLeft, #ToolbarRight { flex-grow: 0; }
+#GraphToolbar #ToolbarRight { flex-direction: row-reverse; }
 #GraphToolbar .bp-button, .bp-overlay .bp-button, .bp-related {
     flex-direction: row; flex-shrink: 0; align-items: center; justify-content: center; margin: 0 2px; padding: 0;
     height: 31px; background-color: transparent; background-image: none; border-radius: 5px; border-width: 0; color: #c5cbd5; font-size: 12px;
 }
 #GraphToolbar .bp-button Label, .bp-overlay .bp-button Label, .bp-related Label { margin: 0 0 0 7px; padding: 0; color: #e0e7f2; font-size: 12px; }
 #GraphToolbar #AtomMenu { margin: 0 2px; height: 31px; }
-#GraphToolbar #AtomMenu Label { font-size: 13px; -unity-font-style: bold; color: #eeeff2; letter-spacing: 0.5px; }
 #GraphToolbar .bp-button:hover, .bp-overlay .bp-button:hover, .bp-related:hover { background-color: rgba(255,255,255,0.07); }
 #GraphToolbar .bp-button.gp-active { background-color: #2d3b4b; }
 #GraphToolbar .bp-button.gp-active Label { color: #91c9ff; }
@@ -152,7 +152,7 @@
 #OutlineQuery { height: 32px; margin: 14px 15px 10px 15px; flex-shrink: 0; }
 #OutlineQuery .unity-base-field__input { margin: 0; padding: 0 7px; background-color: #191d23; border-width: 1px; border-radius: 4px; border-color: #4a505a; font-size: 12px; }
 #OutlineList { margin: 0 15px 14px 15px; min-height: 0; flex-shrink: 1; }
-#OutlineSnap { position: absolute; top: 0; bottom: 0; width: 255px; background-color: rgba(97,170,255,0.14); border-color: #80bcff; border-width: 2px; -unity-text-align: middle-center; color: white; }
+#PanelSnap { position: absolute; top: 0; bottom: 0; width: 255px; background-color: rgba(97,170,255,0.14); border-color: #80bcff; border-width: 2px; -unity-text-align: middle-center; color: white; }
 #HelpLayer { align-items: center; justify-content: center; background-color: rgba(0,0,0,0.55); }
 #HelpDialog { width: 490px; height: 419px; max-width: 95%; max-height: 95%; background-color: #24272d; border-radius: 9px; border-width: 1px; border-color: #464c56; padding: 22px; }
 #HelpTitle { flex-direction: row; align-items: center; height: 32px; flex-shrink: 0; }
@@ -161,20 +161,18 @@
 #HelpTitle .bp-button Label { font-size: 13px; -unity-font-style: normal; }
 #HelpDialog ScrollView { min-height: 0; flex-shrink: 1; }
 #HelpDialog ScrollView Label { white-space: normal; margin: 13px 0 0 0; padding: 0; font-size: 13px; color: #e4e7ed; -unity-paragraph-spacing: 4px; }
-#CanvasZoom #ExitFocus { height: 30px; }
 .bp-related { justify-content: flex-start; height: 33px; padding: 0 6px; margin: 0; }
 .bp-related .bp-kind { font-size: 11px; color: #9ca7b7; }
-.bp-compact #Breadcrumbs, .bp-compact #FocusGraph Label,
+.bp-compact #Breadcrumbs,
 .bp-small #OutlineToggle Label, .bp-small #GraphToolbar .bp-separator, .bp-short #SpaceKey, .bp-tiny .bp-overlay { display: none; }
 .bp-narrow #InspectorView { width: 272px; }
 .bp-compact #LibraryToggle Label, .bp-compact #BlackboardToggle Label { display: none; }
-.bp-compact #LibraryToggle, .bp-compact #BlackboardToggle, .bp-compact #FocusGraph, .bp-small #OutlineToggle { max-width: 34px; }
+.bp-compact #LibraryToggle, .bp-compact #BlackboardToggle, .bp-small #OutlineToggle { max-width: 34px; }
 .bp-tight-toolbar #GraphToolbar .bp-button, .bp-tight-toolbar #GraphToolbar #AtomMenu { margin: 0; }
 .bp-short #FindNode { max-width: 87px; }
-.bp-slim-toolbar #AtomMenu Label, .bp-small #InspectToggle Label, .bp-small #TraceGraph Label { display: none; }
-.bp-slim-toolbar #GraphToolbar #AtomMenu, .bp-small #GraphToolbar #InspectToggle, .bp-small #TraceGraph { max-width: 34px; }
+.bp-small #InspectToggle Label, .bp-small #TraceGraph Label { display: none; }
+.bp-small #GraphToolbar #InspectToggle, .bp-small #TraceGraph { max-width: 34px; }
 .bp-small #GraphToolbar { padding: 0 3px; }
-.bp-focus #GraphToolbar, .bp-focus #GraphStatus, .bp-focus #CanvasSearch { display: none; }
 
 #InspectorBody { padding: 0; }
 #InspectorSummary { flex-direction: row; align-items: center; height: 69px; }
@@ -219,17 +217,18 @@
 .gp-tabs { height: 41px; flex-shrink: 0; border-bottom-width: 1px; border-bottom-color: #16181c; background-color: #202329; padding-right: 10px; }
 #Blackboard Button, #ItemLibraryBody Button, .gp-tabs Button { background-color: transparent; border-width: 0; color: #b2bccb; margin: 0; padding: 0 5px; border-radius: 4px; }
 #Blackboard Button:hover, #ItemLibraryBody Button:hover, .gp-tabs Button:hover, .var-row:hover { background-color: #303740; color: #edf2fb; }
-.gp-tabs .gp-page-tab { flex-grow: 1; flex-shrink: 1; flex-basis: 0; min-width: 0; height: 40px; flex-direction: row; align-items: center; justify-content: center; border-radius: 0; padding: 0 2px; }
-.gp-tabs .gp-page-tab Label { margin: 0 0 0 5px; padding: 0; color: #adb6c3; font-size: 12px; }
+.gp-tabs .gp-page-tab { flex-grow: 1; flex-shrink: 1; flex-basis: 0; min-width: 0; height: 40px; flex-direction: row; align-items: center; justify-content: center; border-radius: 0; padding: 0 22px 0 2px; overflow: hidden; }
+.gp-tabs .gp-page-tab > Image { flex-shrink: 0; margin: 0 5px 0 0; }
+.gp-tabs .gp-page-tab > Label { flex-shrink: 1; min-width: 0; margin: 0; padding: 0; color: #adb6c3; font-size: 12px; -unity-text-align: middle-center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gp-tabs .gp-page-tab.current { border-bottom-width: 2px; border-bottom-color: #85bffc; background-color: #292e36; padding-top: 2px; }
 .gp-tabs .gp-page-tab.current Label { color: #edf3fa; -unity-font-style: bold; }
-.gp-tight .gp-page-tab Image { display: none; }
+.gp-tight .gp-tabs .gp-page-tab { padding-right: 2px; }
+.gp-tight .gp-page-tab > Image { display: none; }
 .gp-extension-page { flex-grow: 1; flex-shrink: 1; min-height: 0; margin: 12px; }
 .gp-extension-page Label { color: #b4c8df; white-space: normal; margin: 4px 0 10px 0; }
 .gp-extension-page Button { -unity-text-align: middle-left; padding: 0 8px; height: 29px; margin: 1px 0; border-width: 0; border-radius: 4px; background-color: #2b3038; overflow: hidden; text-overflow: ellipsis; }
 .gp-extension-page Button:hover { background-color: #373f4b; }
 .bp-narrow .gp-extension-action { display: none; }
-.gp-tight .gp-page-tab Label { margin-left: 0; }
 .gp-tabs .gp-collapse { flex-grow: 0; width: 26px; height: 26px; margin: 0 2px; padding: 0; align-items: center; justify-content: center; }
 .gp-sidebar-grip { position: absolute; top: 0; bottom: 0; width: 4px; cursor: resize-horizontal; }
 #WorkspaceGrip { right: 0; }
@@ -281,10 +280,17 @@
 #ItemLibrarySearch .unity-base-field__input, #NodePopupSearch .unity-base-field__input { height: 25px; background-color: transparent; border-width: 0; color: #e4e7ed; padding-left: 5px; }
 #NodeLibraryList .unity-collection-view__item:hover, #NodePopupResults .unity-collection-view__item:hover { background-color: #303740; }
 #NodeLibraryList .unity-collection-view__item:selected, #NodePopupResults .unity-collection-view__item:selected { background-color: #34495f; }
-#InspectorBody #DeleteVariable, #InspectorBody #OpenVariable { border-width: 1px; border-radius: 5px; background-color: #292f37; border-color: #444a54; color: #aacff4; margin: 12px 0 0 0; height: 28px; }
+#InspectorBody #DeleteVariable, #InspectorBody #OpenVariable, #InspectorBody .gp-action, #InspectorBody .gp-actions > Button { border-width: 1px; border-radius: 5px; background-color: #292f37; border-color: #444a54; color: #aacff4; margin: 12px 0 0 0; height: 28px; }
 #InspectorBody #DeleteVariable { background-color: #32292e; border-color: #574049; color: #f1a4aa; }
 #InspectorBody #DeleteVariable:hover { background-color: #51333a; }
-#InspectorBody #OpenVariable:hover { background-color: #354354; }
+#InspectorBody #OpenVariable:hover, #InspectorBody .gp-action:hover, #InspectorBody .gp-actions > Button:hover { background-color: #354354; }
+#InspectorBody .gp-description { margin: 4px 0; padding: 0; color: #c4cbd5; white-space: normal; }
+#InspectorBody .gp-action, #InspectorBody .gp-actions > Button { min-height: 26px; height: auto; margin: 4px 0; padding: 4px 7px; white-space: normal; }
+.gp-extension-page .gp-heading { margin: 6px 0 4px 0; color: #edf3fa; -unity-font-style: bold; }
+.gp-extension-page Button.gp-list-row { height: auto; padding: 4px 8px; align-items: flex-start; }
+.gp-extension-page .gp-list-row > Label { margin: 1px 0; color: #e4e7ed; }
+.gp-extension-page .gp-list-row > .gp-meta { font-size: 11px; color: #9ca7b7; }
+.gp-extension-page Button.gp-list-row.current { background-color: #34495f; }
 #InspectorBody #VariableReadOnly .unity-base-field__input, #InspectorBody #VariableExposed .unity-base-field__input { background-color: transparent; border-width: 0; padding: 0; }
 
 .gp-node .gp-dynamic-port-add, .gp-node .gp-dynamic-port-remove { -unity-font-style: normal; background-color: #28313a; color: #b1d6f6; border-color: #455567; border-width: 1px; border-radius: 4px; }
@@ -292,3 +298,13 @@
 .gp-node .gp-dynamic-port-add:hover { background-color: #34495f; }
 .gp-node .gp-dynamic-port-remove { width: 18px; height: 18px; padding: 0; margin: 0 4px; }
 .gp-node .gp-dynamic-port-remove:hover { background-color: #613738; color: #ffd2cf; }
+.gp-projection-toolbar #GraphToolbar .gp-extension-action { display: flex; }
+.gp-projection-toolbar #Breadcrumbs { display: flex; max-width: 210px; }
+.gp-projection-toolbar #GraphPath, .gp-projection-toolbar #SkillRuntime { min-width: 0; flex-shrink: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gp-projection-toolbar #ToolbarCenter { min-width: 0; overflow: hidden; }
+.gp-projection-toolbar #GraphToolbar .gp-actor { width: 131px; }
+.gp-projection-toolbar #GraphToolbar .gp-actor > Label { min-width: 0; width: 60px; }
+.gp-icon-actions #GraphToolbar .bp-button { max-width: 34px; }
+.gp-icon-actions #GraphToolbar .bp-button Label { display: none; }
+.gp-projection-toolbar.bp-compact #Breadcrumbs { max-width: 115px; }
+.gp-projection-toolbar.bp-small #GraphPath { display: none; }

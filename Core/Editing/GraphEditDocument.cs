@@ -13,7 +13,9 @@ namespace Atom.GraphProcessor
         public long Revision => Session.Revision;
         private readonly bool ownsSession;
 
-        public GraphEditDocument(BaseGraphProcessor graph, int historyLimit = 100)
+        public GraphEditDocument(BaseGraphProcessor graph, int historyLimit = 100) : this(graph, historyLimit, false) { }
+
+        public GraphEditDocument(BaseGraphProcessor graph, int historyLimit, bool readOnly)
         {
             if (graph == null) throw new ArgumentNullException(nameof(graph));
             Session = GraphEditSession.Find(graph.Model);
@@ -24,7 +26,7 @@ namespace Atom.GraphProcessor
             }
             else if (Session.Graph != graph)
                 throw new InvalidOperationException("此工作副本已绑定其他处理器。");
-            Session.AttachDocument();
+            Session.AttachDocument(readOnly);
         }
 
         public void MarkSaved(long revision)
@@ -142,15 +144,18 @@ namespace Atom.GraphProcessor
             if (graph.InLifecycle) throw new InvalidOperationException("节点和连线生命周期回调中禁止修改图。");
             var writer = Find(graph.Model);
             if (writer == null) return;
-            if (writer.Graph != graph || writer.IsFaulted || writer.IsNotifying || (writer.attached || writer.Revision != 0 || writer.IsEditing || writer.IsApplying) && graph.ActiveChanges == null)
+            if (writer.Graph != graph || writer.IsReadOnly || writer.IsFaulted || writer.IsNotifying || (writer.attached || writer.Revision != 0 || writer.IsEditing || writer.IsApplying) && graph.ActiveChanges == null)
                 throw new InvalidOperationException("活动文档只能通过所属编辑会话修改。");
         }
         private bool closing;
 
-        internal void AttachDocument()
+        internal void AttachDocument(bool readOnly)
         {
             if (attached || closing || IsDisposed)
                 throw new InvalidOperationException("工作图已有活动文档或正在关闭，请先关闭原文档。");
+            if (readOnly && (IsEditing || IsApplying || IsNotifying))
+                throw new InvalidOperationException("请先结束当前编辑再打开只读图。");
+            IsReadOnly = readOnly;
             attached = true;
         }
 
@@ -158,13 +163,15 @@ namespace Atom.GraphProcessor
         {
             if (ownsSession) CloseSession();
             attached = false;
+            IsReadOnly = false;
         }
         public bool IsDisposed { get; private set; }
         public bool IsNotifying { get; private set; }
         public long Revision { get; private set; }
         public event Action<Exception> NotificationFailed;
         public Exception LastNotificationError { get; private set; }
-        private bool Blocked => IsFaulted || IsDisposed || IsApplying || IsNotifying;
+        public bool IsReadOnly { get; private set; }
+        private bool Blocked => IsReadOnly || IsFaulted || IsDisposed || IsApplying || IsNotifying;
 
         internal void MarkExternalChange()
         {

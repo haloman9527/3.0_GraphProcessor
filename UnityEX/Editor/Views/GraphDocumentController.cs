@@ -71,6 +71,7 @@ namespace Atom.GraphProcessor.Editors
 
         internal string SaveBlockReason(bool newFile = false, bool alreadyValidated = false)
         {
+            if (window.IsReadOnlyProjection) return "只读图不支持保存。";
             if (window.GraphProcessor == null) return "尚未打开图。";
             var session = window.EditDocument.Session;
             if (session.IsFaulted) return session.FaultReason;
@@ -98,7 +99,7 @@ namespace Atom.GraphProcessor.Editors
 
         internal void SaveDocument(bool saveAs = false)
         {
-            if (window.GraphProcessor == null) return;
+            if (window.IsReadOnlyProjection || window.GraphProcessor == null) return;
             string path = null;
             if (saveAs || NeedsFirstSave)
             {

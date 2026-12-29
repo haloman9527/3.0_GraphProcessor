@@ -1,9 +1,6 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
-using System.Linq;
-using UnityEditor;
-using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -12,7 +9,13 @@ namespace Atom.GraphProcessor.Editors
     internal sealed partial class GraphPanelController : IDisposable
     {
         private readonly BaseGraphWindow window;
-        internal GraphPanelController(BaseGraphWindow window) => this.window = window;
+        private readonly GraphWindowLayout layout;
+
+        internal GraphPanelController(BaseGraphWindow window, GraphWindowLayout layout)
+        {
+            this.window = window;
+            this.layout = layout;
+        }
 
         private VisualElement inspectorView;
         private VisualElement inspectorBody;
@@ -25,57 +28,88 @@ namespace Atom.GraphProcessor.Editors
         internal VisualElement InspectorBody => inspectorBody;
         internal Label InspectorHint => inspectorHint;
         internal bool HelpVisible => helpLayer != null;
-        internal bool LeftOutline => outlineActive && outlineSide < 0;
-        internal bool LibraryVisible => GraphProcessorEditorSettings.ItemLibraryActive.Value && !showBlackboard && !LeftOutline && leftExtra == null;
-        internal bool OutlineVisible => outline?.style.display.value == DisplayStyle.Flex;
-        internal bool BlackboardVisible => showBlackboard && leftExtra == null;
-        internal bool Focused => focused;
+        internal bool InspectorVisible => IsCurrent(inspectorTab);
+        internal bool OutlineOpen => IsOpen(outlineTab);
+        internal bool OutlineVisible => IsCurrent(outlineTab);
+        internal bool BlackboardVisible => IsCurrent(variablesTab);
+        internal bool InspectorOpen => IsOpen(inspectorTab);
+        internal bool LibraryOpen => IsOpen(libraryTab);
+        internal bool BlackboardOpen => IsOpen(variablesTab);
         internal void UpdateZoom(int zoom) { if (zoomText != null) zoomText.text = $"{zoom}%"; }
 
-        private bool showBlackboard;
+        private Button leftCurrent, rightCurrent;
+        private readonly Dictionary<Button, VisualElement> pages = new();
+        private readonly Dictionary<string, Button> tabs = new();
 
-        private const string WorkspaceWidth = "Atom.GraphProcessor.Workspace.Width";
-        private VisualElement workspace;
-        private Button variablesTab, libraryTab, inspectorTab, outlineTab;
-        private VisualElement leftTabs, rightTabs, inspectorPage;
-        private const string InspectorWidth = "Atom.GraphProcessor.Inspector.Width";
-        private const string OutlineDock = "Atom.GraphProcessor.Outline.Dock";
+        private bool IsOpen(Button tab) => tab != null && layout.IsOpen(tab.name);
+        private bool IsCurrent(Button tab) => tab != null && (tab == leftCurrent || tab == rightCurrent ||
+            tab == outlineTab && outlineSide == 0 && IsOpen(tab));
 
-        private VisualElement helpLayer, snapHint;
-        private int outlineSide;
-        private bool outlineActive;
-        private IVisualElementScheduledItem pendingFit;
+        internal void RestoreLayout() => UpdatePanels();
 
-        private Button zoomText, backButton;
-        private VisualElement outline, outlineList, canvasTools;
-        private TextField findField;
-        private bool focused;
-
-        internal void BuildInspectorPanel()
+        private void Select(Button tab)
         {
-            GraphProcessorEditorSettings.InspectorActive.OnValueChanged += OnInspectorActiveChanged;
-            GraphProcessorEditorSettings.ItemLibraryActive.OnValueChanged += OnItemLibraryActiveChanged;
-            BuildOverlayFrames();
-            BuildWorkspace();
+            layout.Select(tab.name);
             UpdatePanels();
         }
 
-        private void BuildOverlayFrames()
+        private void Toggle(Button tab)
         {
+            if (tab == null) return;
+            if (IsOpen(tab)) Close(tab);
+            else
+            {
+                layout.SetOpen(tab.name, true);
+                UpdatePanels();
+            }
+        }
+
+        private void Close(Button tab)
+        {
+            if (!IsOpen(tab)) return;
+            layout.SetOpen(tab.name, false);
+            UpdatePanels();
+        }
+
+        private VisualElement workspace;
+        private Button variablesTab, libraryTab, inspectorTab, outlineTab;
+        private VisualElement leftTabs, rightTabs, inspectorPage;
+
+        private VisualElement helpLayer;
+        private Label snapHint;
+        private int outlineSide;
+        private IVisualElementScheduledItem pendingFit;
+
+        private Button zoomText;
+        private VisualElement outline, outlineList, canvasTools;
+        private TextField findField;
+
+        internal void BuildInspectorPanel()
+        {
+            workspace = new VisualElement { name = "GraphWorkspace" };
+            window.GraphViewContainer.parent.Insert(0, workspace);
+            leftTabs = BuildTabStrip(workspace, false);
+            AddSidebarGrip(workspace, false);
             inspectorView = new VisualElement { name = "InspectorView" };
             window.GraphViewContainer.parent.Add(inspectorView);
-            rightTabs = BuildTabStrip(inspectorView, true, () =>
-            {
-                rightExtra = null;
-                if (outlineSide > 0) outlineActive = false;
-                GraphProcessorEditorSettings.InspectorActive.Value = false;
-                UpdatePanels();
-            });
-            inspectorTab = PanelTab("InspectorTab", "panel", "检查器", ShowInspectorPage);
-            rightTabs.Insert(0, inspectorTab);
-            inspectorPage = new VisualElement { name = "InspectorPage" };
-            inspectorView.Add(inspectorPage);
+            rightTabs = BuildTabStrip(inspectorView, true);
             AddSidebarGrip(inspectorView, true);
+            snapHint = new Label { name = "PanelSnap", pickingMode = PickingMode.Ignore };
+            snapHint.style.display = DisplayStyle.None;
+            window.GraphViewContainer.Add(snapHint);
+
+            if (!window.IsProjection && !window.IsReadOnlyProjection) BuildWorkspace();
+            if (window.Inspector == null) return;
+            inspectorTab = PanelTab("InspectorTab", "panel", "检查器", ShowInspectorPage);
+            inspectorPage = new VisualElement { name = "InspectorPage" };
+            RegisterPage(inspectorTab, inspectorPage, true);
+            BuildInspectorBody();
+            // 允许开关和滚动，禁止改动只读检查器里的业务控件。
+            if (window.IsReadOnlyProjection) inspectorBody.contentContainer.SetEnabled(false);
+        }
+
+        private void BuildInspectorBody()
+        {
             inspectorHint = new Label { name = "InspectorHint" };
             inspectorPage.Add(inspectorHint);
             inspectorBody = new ScrollView { name = "InspectorBody", horizontalScrollerVisibility = ScrollerVisibility.Hidden };
@@ -84,59 +118,58 @@ namespace Atom.GraphProcessor.Editors
             inspectorPage.Add(inspectorBody);
         }
 
-        internal void ToggleInspector()
+        internal void ToggleInspector() => Toggle(inspectorTab);
+        internal void ToggleLibrary() => Toggle(libraryTab);
+        internal void ToggleOutlineTab() => Toggle(outlineTab);
+
+        internal void ShowInspectorPage()
         {
-            if (rightExtra != null || outlineActive && outlineSide > 0) { ShowInspectorPage(); return; }
-            var setting = GraphProcessorEditorSettings.InspectorActive;
-            setting.Value = !setting.Value;
+            if (window.Inspector == null) return;
+            if (InspectorVisible) window.RefreshInspectorPanel();
+            else Select(inspectorTab);
         }
 
-        internal void ToggleLibrary()
+        private void ShowLibrary()
         {
-            bool open = !LibraryVisible;
-            SelectBaseTab(-1);
-            var setting = GraphProcessorEditorSettings.ItemLibraryActive;
-            if (open && setting.Value) window.Library.FocusSearch();
-            else setting.Value = open;
+            Select(libraryTab);
+            window.Library.FocusSearch();
         }
 
         internal void ToggleBlackboard()
         {
-            if (!GraphCapabilities.AllowsVariables(window.GraphProcessor)) return;
-            if ((leftExtra != null || LeftOutline) && showBlackboard) { SelectBaseTab(-1); return; }
-            SelectBaseTab(-1);
-            showBlackboard = !showBlackboard;
-            if (!showBlackboard) window.Variables.ClearVariableSelection(true);
-            if (showBlackboard) GraphProcessorEditorSettings.ItemLibraryActive.Value = false;
-            window.Variables.RefreshBlackboardList();
-            UpdatePanels();
+            if (variablesTab?.parent != null) Toggle(variablesTab);
         }
 
-        private void OnInspectorActiveChanged(bool active)
+        internal void ShowBlackboard() => Select(variablesTab);
+
+        private void RegisterPage(Button tab, VisualElement body, bool right)
         {
-            UpdatePanels();
-            if (active) window.RefreshInspectorPanel();
-            else
+            tabs.Add(tab.name, tab);
+            pages.Add(tab, body);
+            tab.style.display = DisplayStyle.None;
+            tab.tooltip += " · 拖动可停靠，右键可停靠或关闭";
+            BindDocking(tab, false);
+            PlacePage(tab, body, layout.IsRight(tab.name, right, window.GraphProcessor.GetType()) ? 1 : -1);
+        }
+
+        private void PlacePage(Button tab, VisualElement body, int side)
+        {
+            var strip = side < 0 ? leftTabs : rightTabs;
+            var host = side < 0 ? workspace : inspectorView;
+            strip.Insert(strip.childCount - 1, tab);
+            host.Insert(host.childCount - 1, body);
+        }
+
+        private void DockPage(Button tab, int side)
+        {
+            if (tab == outlineTab) { DockOutline(side); return; }
+            if (side == 0 || !pages.TryGetValue(tab, out var body)) return;
+            if (tab.parent != (side < 0 ? leftTabs : rightTabs))
             {
-                window.Inspector.Dispose();
-                inspectorBody?.Clear();
+                PlacePage(tab, body, side);
+                layout.SetDock(tab.name, side > 0);
             }
-            ReframeAfterLayout();
-        }
-
-        private void OnItemLibraryActiveChanged(bool active)
-        {
-            if (active) { SelectBaseTab(-1); showBlackboard = false; window.Variables.ClearVariableSelection(true); }
-            UpdatePanels();
-            window.Library.RefreshItemLibraryPanel();
-            if (active) window.Library.FocusSearch();
-        }
-
-        private void UpdatePanels()
-        {
-            if (blackboardFoldout == null) return;
-            var library = GraphProcessorEditorSettings.ItemLibraryActive.Value && !showBlackboard;
-            UpdateWorkspace(library);
+            Select(tab);
         }
 
         private static Button PanelTab(string id, string icon, string title, Action select)
@@ -148,25 +181,41 @@ namespace Atom.GraphProcessor.Editors
             return tab;
         }
 
-        private VisualElement BuildTabStrip(VisualElement host, bool right, Action collapse)
+        private void CloseRegion(VisualElement strip)
+        {
+            // 只提交本窗口在该侧打开的标签，保留其他窗口新增的偏好。
+            var open = new HashSet<string>();
+            foreach (var tab in tabs.Values)
+                if (tab.parent == strip && IsOpen(tab)) open.Add(tab.name);
+            if (open.Count == 0) return;
+            layout.CloseTabs(open);
+            UpdatePanels();
+        }
+
+        private VisualElement BuildTabStrip(VisualElement host, bool right)
         {
             host.AddToClassList("gp-sidebar");
             var tabs = new VisualElement { name = right ? "InspectorTabs" : "WorkspaceTabs" };
             tabs.AddToClassList("gp-tabs");
             host.Add(tabs);
-            var close = new Button(collapse) { name = right ? "CloseInspector" : "CloseWorkspace", tooltip = "收起侧栏" };
+            var close = new Button(() => CloseRegion(tabs))
+            {
+                name = right ? "CloseInspector" : "CloseWorkspace",
+                tooltip = "关闭此区域的所有标签"
+            };
             close.AddToClassList("gp-collapse");
             close.Add(BlueprintArt.Glyph("close"));
             tabs.Add(close);
-            host.RegisterCallback<GeometryChangedEvent>(e => host.EnableInClassList("gp-tight", e.newRect.width < 245));
+            host.RegisterCallback<GeometryChangedEvent>(e => UpdateTabWidth(tabs));
+            tabs.RegisterCallback<GeometryChangedEvent>(_ => UpdateTabWidth(tabs));
             return tabs;
         }
 
         private void AddSidebarGrip(VisualElement host, bool right)
         {
-            var key = right ? InspectorWidth : WorkspaceWidth;
+            var width = layout.Width(right);
             var min = right ? 264 : 224;
-            if (EditorPrefs.HasKey(key)) host.style.width = Mathf.Clamp(EditorPrefs.GetFloat(key), min, 440);
+            if (width > 0) host.style.width = Mathf.Clamp(width, min, 440);
             var grip = new VisualElement { name = right ? "InspectorGrip" : "WorkspaceGrip", tooltip = "拖动调整宽度，双击恢复默认宽度" };
             grip.AddToClassList("gp-sidebar-grip");
             host.Add(grip);
@@ -178,7 +227,7 @@ namespace Atom.GraphProcessor.Editors
                 if (e.clickCount == 2)
                 {
                     host.style.width = StyleKeyword.Null;
-                    EditorPrefs.DeleteKey(key);
+                    layout.SetWidth(right, 0);
                     return;
                 }
                 start = e.position.x;
@@ -194,89 +243,83 @@ namespace Atom.GraphProcessor.Editors
             {
                 if (!grip.HasPointerCapture(e.pointerId)) return;
                 grip.ReleasePointer(e.pointerId);
-                if (host.style.width.keyword == StyleKeyword.Undefined) EditorPrefs.SetFloat(key, host.style.width.value.value);
+                if (host.style.width.keyword == StyleKeyword.Undefined) layout.SetWidth(right, host.style.width.value.value);
             });
+        }
+
+        private static void UpdateTabWidth(VisualElement strip)
+        {
+            float width = strip.layout.width;
+            if (!(width > 0)) return;
+            var count = 0;
+            foreach (var tab in strip.Children())
+                if (tab.ClassListContains("gp-page-tab") && tab.style.display.value != DisplayStyle.None) count++;
+            // 为图标、间距和对称留白各预留空间，宽度不足时整栏只显示标题。
+            strip.parent.EnableInClassList("gp-tight", width < Mathf.Max(245, 40 + count * 86));
         }
 
         private void BuildWorkspace()
         {
-            workspace = new VisualElement { name = "GraphWorkspace" };
-            window.GraphViewContainer.parent.Insert(0, workspace);
-            leftTabs = BuildTabStrip(workspace, false, () =>
-            {
-                leftExtra = null;
-                if (outlineSide < 0) outlineActive = false;
-                if (showBlackboard) ToggleBlackboard();
-                else GraphProcessorEditorSettings.ItemLibraryActive.Value = false;
-                UpdatePanels();
-            });
-            variablesTab = PanelTab("VariablesTab", "number", "黑板", () =>
-            {
-                if (!showBlackboard) ToggleBlackboard();
-                else SelectBaseTab(-1);
-            });
-            libraryTab = PanelTab("LibraryTab", "graph", "节点库", () =>
-            {
-                SelectBaseTab(-1);
-                GraphProcessorEditorSettings.ItemLibraryActive.Value = true;
-            });
-            if (GraphCapabilities.AllowsVariables(window.GraphProcessor)) leftTabs.Insert(0, variablesTab);
-            else showBlackboard = false;
-            leftTabs.Insert(variablesTab.parent == null ? 0 : 1, libraryTab);
-            itemLibraryBody = new VisualElement { name = "ItemLibraryBody" };
-            workspace.Add(itemLibraryBody);
+            variablesTab = PanelTab("VariablesTab", "number", "黑板", ShowBlackboard);
             blackboardFoldout = new VisualElement { name = "Blackboard" };
-            workspace.Add(blackboardFoldout);
-            AddSidebarGrip(workspace, false);
-            if (variablesTab.parent == null) return;
-            window.Variables.Build();
+            if (GraphCapabilities.AllowsVariables(window.GraphProcessor))
+            {
+                RegisterPage(variablesTab, blackboardFoldout, false);
+                window.Variables.Build();
+            }
+            if (window.Library == null) return;
+            libraryTab = PanelTab("LibraryTab", "graph", "节点库", ShowLibrary);
+            itemLibraryBody = new VisualElement { name = "ItemLibraryBody" };
+            RegisterPage(libraryTab, itemLibraryBody, false);
         }
 
-        internal void SelectBaseTab(int side)
+        private void UpdatePanels()
         {
-            ClearExtra(side);
-            if (outlineSide == side) outlineActive = false;
-            UpdatePanels();
+            // 两侧各自显示首个打开的标签。浮动大纲独立于两侧的选择。
+            leftCurrent = rightCurrent = null;
+            foreach (var id in layout.OpenTabs)
+            {
+                if (string.IsNullOrEmpty(id) || !tabs.TryGetValue(id, out var tab)) continue;
+                if (tab.parent == leftTabs) leftCurrent ??= tab;
+                if (tab.parent == rightTabs) rightCurrent ??= tab;
+            }
+            void Show(VisualElement el, bool show) => el.style.display = show ? DisplayStyle.Flex : DisplayStyle.None;
+            Show(workspace, leftCurrent != null);
+            Show(inspectorView, rightCurrent != null);
+            bool refreshVariables = BlackboardVisible && !variablesTab.ClassListContains("current");
+            bool refreshInspector = InspectorVisible && !inspectorTab.ClassListContains("current");
+            bool refreshOutline = OutlineVisible && !outlineTab.ClassListContains("current");
+            foreach (var pair in pages)
+            {
+                bool show = IsCurrent(pair.Key);
+                pair.Key.EnableInClassList("current", show);
+                Show(pair.Key, IsOpen(pair.Key));
+                Show(pair.Value, show);
+            }
+            if (outline != null)
+            {
+                Show(outline, OutlineVisible);
+                Show(outlineTab, IsOpen(outlineTab) && outlineSide != 0);
+                outlineTab.EnableInClassList("current", OutlineVisible);
+            }
+            UpdateTabWidth(leftTabs);
+            UpdateTabWidth(rightTabs);
+            foreach (var page in extraPages) page.Show(IsOpen(page.Tab), IsCurrent(page.Tab));
+            if (refreshVariables) window.Variables.RefreshBlackboardList();
+            if (refreshInspector) window.RefreshInspectorPanel();
+            if (refreshOutline)
+            {
+                if (outlineSide == 0) outline.BringToFront();
+                RefreshOutline();
+            }
+            if (!IsCurrent(libraryTab)) window.Library?.HideLibraryPreview();
+            window.Toolbar.SetWorkspaceActive(LibraryOpen, BlackboardOpen);
+            window.Toolbar.SetInspectorActive(InspectorOpen);
+            window.Toolbar.SetOutlineActive(IsOpen(outlineTab));
         }
-
-        internal void ShowInspectorPage()
-        {
-            SelectBaseTab(1);
-            if (!GraphProcessorEditorSettings.InspectorActive.Value) GraphProcessorEditorSettings.InspectorActive.Value = true;
-            else window.RefreshInspectorPanel();
-        }
-
-        private void UpdateWorkspace(bool library)
-        {
-            if (workspace == null) return;
-            bool left = leftExtra != null || LeftOutline;
-            bool right = rightExtra != null || outlineActive && outlineSide > 0;
-            foreach (var page in extraPages)
-                page.Show(!focused && (page == leftExtra || page == rightExtra));
-            bool inspect = GraphProcessorEditorSettings.InspectorActive.Value;
-            void Show(VisualElement el, bool visible) => el.style.display = !focused && visible ? DisplayStyle.Flex : DisplayStyle.None;
-            Show(workspace, left || library || showBlackboard);
-            Show(inspectorView, right || inspect);
-            Show(blackboardFoldout, !left && showBlackboard);
-            Show(itemLibraryBody, !left && library);
-            if (focused || left || !library) window.Library?.HideLibraryPreview();
-            Show(inspectorPage, !right && inspect);
-            variablesTab.EnableInClassList("current", !left && showBlackboard);
-            libraryTab.EnableInClassList("current", !left && library);
-            inspectorTab.EnableInClassList("current", !right && inspect);
-            window.Toolbar.SetWorkspaceActive(!focused && !left && library, !focused && !left && showBlackboard);
-            window.Toolbar.SetInspectorActive(!focused && !right && inspect);
-            if (outline == null) return;
-            Show(outline, outlineActive);
-            window.Toolbar.SetOutlineActive(!focused && outlineActive);
-            outlineTab.EnableInClassList("current", outlineActive);
-        }
-
 
         public void Dispose()
         {
-            GraphProcessorEditorSettings.InspectorActive.OnValueChanged -= OnInspectorActiveChanged;
-            GraphProcessorEditorSettings.ItemLibraryActive.OnValueChanged -= OnItemLibraryActiveChanged;
             ClearBlueprint();
             workspace?.RemoveFromHierarchy();
             inspectorView?.RemoveFromHierarchy();

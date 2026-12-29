@@ -40,37 +40,56 @@ namespace Atom.GraphProcessor.Editors
             outline.Add(findField);
             outlineList = new ScrollView { name = "OutlineList", horizontalScrollerVisibility = ScrollerVisibility.Hidden };
             outline.Add(outlineList);
-            snapHint = new Label { name = "OutlineSnap", pickingMode = PickingMode.Ignore };
-            snapHint.style.display = DisplayStyle.None;
-            window.GraphViewContainer.Add(snapHint);
+
 
             outlineTab = PanelTab("OutlineTab", "layers", "大纲", () => ToggleOutline(true));
             outlineTab.tooltip = "节点大纲 · 拖动或右键选择停靠位置，双击浮动";
-            outlineTab.AddManipulator(new ContextualMenuManipulator(e =>
+            tabs.Add(outlineTab.name, outlineTab);
+            BindDocking(outlineTab, true);
+            BindDockDrag(head, true);
+            outline.RegisterCallback<GeometryChangedEvent>(e =>
             {
-                e.menu.AppendAction("停靠左侧", _ => DockOutline(-1));
-                e.menu.AppendAction("停靠右侧", _ => DockOutline(1));
-                e.menu.AppendAction("浮动", _ => DockOutline(0));
-                e.StopPropagation();
-            }));
-            BindOutlineDrag(head);
-            BindOutlineDrag(outlineTab);
-            DockOutline(Mathf.Clamp(EditorPrefs.GetInt(OutlineDock, -1), -1, 1), false);
+                if (e.newRect.size != e.oldRect.size) RestoreOutlinePosition();
+            });
+            DockOutline(layout.OutlineSide, false);
         }
 
-        private void BindOutlineDrag(VisualElement head)
+        private void BindDocking(Button tab, bool canFloat)
         {
-            // 标题拖动期间保持同一父级和指针捕获，松开后再重新停靠。
+            tab.AddManipulator(new ContextualMenuManipulator(e =>
+            {
+                BuildTabMenu(tab, canFloat, e.menu);
+                e.StopPropagation();
+            }));
+            BindDockDrag(tab, canFloat);
+        }
+
+        private void BuildTabMenu(Button tab, bool canFloat, DropdownMenu menu)
+        {
+            void Side(string name, int side, VisualElement strip) => menu.AppendAction(name,
+                _ => DockPage(tab, side), tab.parent == strip ? DropdownMenuAction.Status.Checked : DropdownMenuAction.Status.Normal);
+            Side("停靠左侧", -1, leftTabs);
+            Side("停靠右侧", 1, rightTabs);
+            if (canFloat) menu.AppendAction("浮动", _ => DockOutline(0));
+            menu.AppendSeparator();
+            menu.AppendAction("关闭", _ => Close(tab));
+        }
+
+        private void BindDockDrag(VisualElement head, bool canFloat)
+        {
+            // 普通标签交给 Button 处理点击和指针捕获，拖到另一侧松开后再移动控件。
             int pointer = -1, side = 0;
             Vector2 start = default, origin = default;
             head.RegisterCallback<PointerDownEvent>(e =>
             {
-                if (e.button != 0 || (head != outlineTab && e.target is Button)) return;
-                if (e.clickCount == 2) { e.StopImmediatePropagation(); DockOutline(outlineSide == 0 ? -1 : 0); return; }
-                if (head == outlineTab) ToggleOutline(true);
-                start = e.position;
-                origin = outline.worldBound.position;
+                if (e.button != 0 || (!(head is Button) && e.target is Button)) return;
+                if (canFloat && e.clickCount == 2) { e.StopImmediatePropagation(); DockOutline(outlineSide == 0 ? -1 : 0); return; }
                 pointer = e.pointerId;
+                start = e.position;
+                side = 0;
+                if (!canFloat) return;
+                if (head == outlineTab) ToggleOutline(true);
+                origin = outline.worldBound.position;
                 side = outlineSide;
                 head.CapturePointer(pointer);
                 e.StopImmediatePropagation();
@@ -83,13 +102,13 @@ namespace Atom.GraphProcessor.Editors
                 var canvas = window.GraphViewContainer.worldBound;
                 var x = e.position.x;
                 side = x < canvas.xMin + 50 ? -1 : x > canvas.xMax - 50 ? 1 : 0;
-                if (outlineSide == 0) PlaceOutline(origin + delta - canvas.position);
-                else if (side == 0) ((Label)snapHint).text = "松开浮动";
-                snapHint.style.display = side == 0 && outlineSide == 0 ? DisplayStyle.None : DisplayStyle.Flex;
+                if (canFloat && outlineSide == 0) PlaceOutline(origin + delta - canvas.position);
+                else if (canFloat && side == 0) snapHint.text = "松开浮动";
+                snapHint.style.display = side == 0 && (!canFloat || outlineSide == 0) ? DisplayStyle.None : DisplayStyle.Flex;
                 snapHint.style.left = side == 0 ? Mathf.Clamp(x - canvas.xMin - 127, 0, Mathf.Max(0, canvas.width - 255)) : side < 0 ? 0 : Mathf.Max(0, canvas.width - 255);
-                if (side != 0) ((Label)snapHint).text = side < 0 ? "松开停靠左侧" : "松开停靠右侧";
+                if (side != 0) snapHint.text = side < 0 ? "松开停靠左侧" : "松开停靠右侧";
                 snapHint.BringToFront();
-            });
+            }, TrickleDown.TrickleDown);
             void Release()
             {
                 pointer = -1;
@@ -98,25 +117,50 @@ namespace Atom.GraphProcessor.Editors
             head.RegisterCallback<PointerUpEvent>(e =>
             {
                 if (pointer != e.pointerId) return;
-                var position = origin + (Vector2)e.position - start;
-                head.ReleasePointer(pointer);
                 Release();
-                if (outlineSide == side) return;
+                if (!canFloat)
+                {
+                    if (side != 0 && head.parent != (side < 0 ? leftTabs : rightTabs))
+                    {
+                        var destination = side;
+                        head.schedule.Execute(() => { if (window.Panels == this) DockPage((Button)head, destination); });
+                    }
+                    return;
+                }
+                head.ReleasePointer(e.pointerId);
+                if (outlineSide == side)
+                {
+                    if (side == 0 && ((Vector2)e.position - start).sqrMagnitude >= 9)
+                        PlaceOutline(origin + (Vector2)e.position - start - window.GraphViewContainer.worldBound.position, true);
+                    return;
+                }
+                var position = origin + (Vector2)e.position - start;
                 DockOutline(side);
                 if (side == 0) outline.schedule.Execute(() =>
                 {
-                    if (window.Panels == this) PlaceOutline(position - window.GraphViewContainer.worldBound.position);
+                    if (window.Panels == this) PlaceOutline(position - window.GraphViewContainer.worldBound.position, true);
                 });
-            });
+            }, TrickleDown.TrickleDown);
             head.RegisterCallback<PointerCaptureOutEvent>(_ => Release());
         }
 
-        private void PlaceOutline(Vector2 point)
+        private void RestoreOutlinePosition()
+        {
+            if (outlineSide != 0 || !OutlineVisible) return;
+            var point = layout.OutlinePosition;
+            PlaceOutline(point.x >= 0 ? point : outline.layout.position);
+        }
+
+        private void PlaceOutline(Vector2 point, bool save = false)
         {
             if (outlineSide != 0 || outline == null) return;
             var bounds = window.GraphViewContainer.contentRect;
-            outline.style.left = Mathf.Clamp(point.x, 0, Mathf.Max(0, bounds.width - outline.layout.width));
-            outline.style.top = Mathf.Clamp(point.y, 0, Mathf.Max(0, bounds.height - outline.layout.height));
+            if (!(bounds.width > 0 && bounds.height > 0 && outline.layout.width > 0 && outline.layout.height > 0)) return;
+            point.x = Mathf.Clamp(point.x, 0, Mathf.Max(0, bounds.width - outline.layout.width));
+            point.y = Mathf.Clamp(point.y, 0, Mathf.Max(0, bounds.height - outline.layout.height));
+            outline.style.left = point.x;
+            outline.style.top = point.y;
+            if (save) layout.SetOutlinePosition(point);
         }
 
         internal void DockOutline(int side, bool activate = true)
@@ -127,19 +171,12 @@ namespace Atom.GraphProcessor.Editors
             outline.EnableInClassList("bp-docked", side != 0);
             outline.style.left = outline.style.top = StyleKeyword.Null;
             if (side == 0) window.GraphViewContainer.Add(outline);
-            else
-            {
-                var tabs = side < 0 ? leftTabs : rightTabs;
-                var host = side < 0 ? workspace : inspectorView;
-                tabs.Insert(tabs.childCount - 1, outlineTab);
-                host.Insert(host.childCount - 1, outline);
-            }
+            else PlacePage(outlineTab, outline, side);
             if (activate)
             {
-                EditorPrefs.SetInt(OutlineDock, side);
+                layout.SetOutlineSide(side);
                 ToggleOutline(true);
             }
-            else UpdatePanels();
         }
 
         internal void CloseGraphHelp()
@@ -164,12 +201,14 @@ namespace Atom.GraphProcessor.Editors
             var scroll = new ScrollView { horizontalScrollerVisibility = ScrollerVisibility.Hidden };
             dialog.Add(scroll);
             void Line(string text) => scroll.Add(new Label(text));
-            Line("拖动节点标题移动节点。点击工具栏最左侧的 Atom Graph 可以添加节点、打开节点库和黑板，或查看资产差异。");
+            Line("拖动节点标题移动节点。");
             Line("从一个端口拖到兼容端口即可接线。双击连线、Alt 点击输入端口或点击检查器中的断开图标移除连接。白色箭头表示执行，蓝色为目标组，绿色为数值。左右拖动 ↔ 连续调值，松开记为一次修改。数值框内 Enter 确认，Esc 还原。Ctrl / Cmd + Z 撤销，Ctrl / Cmd + Y 重做。");
             Line("Shift + 单击选择当前节点及下游。Shift + 拖动移出分组。右键「移出分组」可保留节点位置，支持多选。");
-            Line("检查器固定在右侧，点击工具栏的「检查器」可收起或展开。拖动大纲标签或标题到左右侧栏停靠，拉到画布中央浮动。右键大纲标签也可选择位置。按 Tab 专注，Esc 退出。滚轮缩放，空白处平移，F 全图，Ctrl+F 查找，Space 创建节点。");
-            Line("点击工具栏的「节点库」或「黑板」切换侧栏，再次点击收起。拖动侧栏靠近画布的一边调宽。拖变量到画布选择读写，Ctrl 拖动读取，Alt 拖动写入。未接线的默认值输入可右键提升为变量。");
-            Line("点击工具栏最左侧的 Atom Graph 可访问图操作和视图设置。Ctrl / Cmd + S 保存到 Unity 资产。面板及缩放不计入图历史。");
+            Line("拖动侧栏标签到画布左边或右边停靠，也可右键标签选择停靠位置。滚轮缩放，空白处平移，F 全图。");
+            if (window.HasOutline) Line("大纲可拖到画布中央浮动，Ctrl+F 查找节点。");
+            if (window.CanCreateNode) Line("Space 创建节点。");
+            Line("工具栏按钮独立开关各个标签。点击侧栏标签切换当前页，左右两侧可同时显示。拖动侧栏靠近画布的一边调宽。拖变量到画布选择读写，Ctrl 拖动读取，Alt 拖动写入。未接线的默认值输入可右键提升为变量。");
+            Line("点击工具栏最左侧的原子图标可访问图操作和视图设置。Ctrl / Cmd + S 保存到 Unity 资产。面板及缩放不计入图历史。");
             window.rootVisualElement.Add(helpLayer);
             close.Focus();
         }
@@ -181,13 +220,19 @@ namespace Atom.GraphProcessor.Editors
             window.GraphViewContainer.Insert(1, canvasTools);
             var top = new VisualElement { name = "CanvasSearch" };
             top.AddToClassList("bp-overlay");
-            var search = BlueprintArt.ActionButton("FindNode", "search", "查找节点", FindNode, 134);
-            search.Add(new Label("Ctrl+F") { name = "SpaceKey" });
-            top.Add(search);
-            top.Add(GraphToolbarController.Separator());
-            top.Add(window.GraphProcessor is IBlueprintDocument ? BlueprintArt.ActionButton("ResetGraph", "reset", "还原示例", ResetExample, 87) :
-                BlueprintArt.ActionButton("AddNode", "plus", "添加节点", window.GraphView.OpenNodeMenu, 87));
-            canvasTools.Add(top);
+            if (window.HasOutline)
+            {
+                var search = BlueprintArt.ActionButton("FindNode", "search", "查找节点", FindNode, 134);
+                search.Add(new Label("Ctrl+F") { name = "SpaceKey" });
+                top.Add(search);
+            }
+            if (window.GraphProcessor is IBlueprintDocument || window.CanCreateNode)
+            {
+                if (top.childCount > 0) top.Add(GraphToolbarController.Separator());
+                top.Add(window.GraphProcessor is IBlueprintDocument ? BlueprintArt.ActionButton("ResetGraph", "reset", "还原示例", ResetExample, 87) :
+                    BlueprintArt.ActionButton("AddNode", "plus", "添加节点", window.GraphView.OpenNodeMenu, 87));
+            }
+            if (top.childCount > 0) canvasTools.Add(top);
             var bottom = new VisualElement { name = "CanvasZoom" };
             bottom.AddToClassList("bp-overlay");
             bottom.Add(BlueprintArt.ActionButton("ZoomOut", "minus", null, () => ZoomAtCenter(CanvasScale / 1.18f), 32, "缩小"));
@@ -197,41 +242,39 @@ namespace Atom.GraphProcessor.Editors
             bottom.Add(BlueprintArt.ActionButton("ZoomIn", "plus", null, () => ZoomAtCenter(CanvasScale * 1.18f), 32, "放大"));
             bottom.Add(GraphToolbarController.Separator());
             bottom.Add(BlueprintArt.ActionButton("ZoomFit", "fit", null, FitBlueprint, 32, "适应全图"));
-            backButton = BlueprintArt.ActionButton("ExitFocus", null, "退出专注", ToggleFocus, 64);
-            backButton.style.display = DisplayStyle.None;
-            bottom.Add(backButton);
             canvasTools.Add(bottom);
             window.GraphViewContainer.RegisterCallback<GeometryChangedEvent>(ResizeCanvas);
-            BuildOutline();
+            if (window.HasOutline) BuildOutline();
             window.Context.Session.Changed += BlueprintChanged;
         }
         private void ResizeCanvas(GeometryChangedEvent evt)
         {
             canvasTools.EnableInClassList("bp-short", evt.newRect.width <= 490);
             canvasTools.EnableInClassList("bp-tiny", evt.newRect.width <= 215);
-            if (outlineSide == 0 && outline?.style.display.value == DisplayStyle.Flex && outline.layout.width > 0)
-                PlaceOutline(outline.layout.position);
+            RestoreOutlinePosition();
             if (evt.oldRect.width > 0 && evt.oldRect.size != evt.newRect.size && window.GraphProcessor is IBlueprintDocument && window.GraphView.NodeViews.Count > 0)
                 ReframeAfterLayout();
         }
         private void BlueprintChanged(GraphChangeSet change)
         {
-            if ((change.FullRefresh || change.NodesChanged || change.TitlesChanged) && outline.style.display.value == DisplayStyle.Flex) RefreshOutline();
+            if ((change.FullRefresh || change.NodesChanged || change.TitlesChanged) && outline?.style.display.value == DisplayStyle.Flex) RefreshOutline();
             if (window.SelectionTools.Tracing && (change.FullRefresh || change.TopologyChanged)) window.SelectionTools.RefreshTrace();
         }
         internal void ToggleOutline(bool visible)
         {
-            if (visible) ClearExtra(outlineSide);
-            outlineActive = visible;
-            UpdatePanels();
-            if (!visible) return;
+            if (outlineTab == null) return;
+            if (!visible)
+            {
+                Close(outlineTab);
+                return;
+            }
+            Select(outlineTab);
             if (outlineSide == 0) outline.BringToFront();
-            RefreshOutline();
             findField.Focus();
         }
         internal void FindNode()
         {
-            if (focused) ToggleFocus();
+            if (findField == null) return;
             ToggleOutline(true);
             findField.SelectAll();
         }
@@ -242,14 +285,6 @@ namespace Atom.GraphProcessor.Editors
                 if ((node.Title + (node.Header)?.Category + node.ModelType.Name).IndexOf(findField.value ?? "", StringComparison.OrdinalIgnoreCase) >= 0)
                     outlineList.Add(window.SelectionTools.RelatedButton(node, true));
             if (outlineList.childCount == 0) outlineList.Add(new Label("没有匹配的节点"));
-        }
-        internal void ToggleFocus()
-        {
-            focused = !focused;
-            window.rootVisualElement.EnableInClassList("bp-focus", focused);
-            backButton.style.display = focused ? DisplayStyle.Flex : DisplayStyle.None;
-            UpdatePanels();
-            ReframeAfterLayout();
         }
 
         private void ResetExample()
@@ -322,7 +357,7 @@ namespace Atom.GraphProcessor.Editors
         {
             pendingFit?.Pause();
             pendingFit = null;
-            outlineActive = false;
+            leftCurrent = rightCurrent = null;
             outlineTab = null;
             if (window.Context != null) window.Context.Session.Changed -= BlueprintChanged;
             window.GraphViewContainer?.UnregisterCallback<GeometryChangedEvent>(ResizeCanvas);
@@ -331,8 +366,6 @@ namespace Atom.GraphProcessor.Editors
             outlineSide = 0;
             snapHint?.RemoveFromHierarchy();
             CloseGraphHelp();
-            window.rootVisualElement.RemoveFromClassList("bp-focus");
-            focused = false;
         }
     }
 }

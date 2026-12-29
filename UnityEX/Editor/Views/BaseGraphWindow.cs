@@ -29,6 +29,21 @@ using UnityObject = UnityEngine.Object;
 
 namespace Atom.GraphProcessor.Editors
 {
+    public sealed class GraphEditorOptions
+    {
+        public string Title { get; set; }
+        public string Icon { get; set; }
+        public bool Inspector { get; set; } = true;
+        public bool NodeLibrary { get; set; } = true;
+        public bool Outline { get; set; } = true;
+    }
+
+    public enum GraphWindowMode
+    {
+        PerInstance,
+        PerType
+    }
+
     [EditorWindowTitle(title = "Graph Processor")]
     public abstract class BaseGraphWindow : BaseEditorWindow, IGraphWorkspace, IGraphNavigation
     {
@@ -54,6 +69,7 @@ namespace Atom.GraphProcessor.Editors
         internal GraphDocumentController Document => document ??= new GraphDocumentController(this);
         internal GraphExtensionHost Extensions { get; private set; }
         internal GraphToolbarController Toolbar { get; private set; }
+        private GraphWindowLayout layout;
         internal GraphPanelController Panels { get; private set; }
         internal GraphInspectorController Inspector { get; private set; }
         internal GraphVariableController Variables { get; private set; }
@@ -86,6 +102,17 @@ namespace Atom.GraphProcessor.Editors
         public BaseGraphProcessor GraphProcessor => graphProcessor;
 
         public BaseGraphView GraphView => graphView;
+
+        // 由业务资产持有数据和撤销记录的图，只挂载扩展页并使用原生画布导航。
+        public virtual bool IsProjection => false;
+        // 只读投影固定显示画布和原生检查器，不加载编辑工具和用户的面板布局。
+        public virtual bool IsReadOnlyProjection => false;
+        protected virtual void OnProjectionHistory(bool redo) { }
+        protected virtual void OnProjectionCreate() { }
+        protected virtual void ConfigureEditor(GraphEditorOptions options) { }
+        internal bool HasOutline { get; private set; }
+        internal bool CanCreateNode => !IsReadOnlyProjection && (IsProjection || Library != null);
+        internal void CreateProjectionNode() { if (!IsReadOnlyProjection) OnProjectionCreate(); }
 
         #endregion
 
@@ -120,7 +147,7 @@ namespace Atom.GraphProcessor.Editors
 
         public override void SaveChanges()
         {
-            this.Save();
+            if (!IsReadOnlyProjection) this.Save();
         }
 
         #endregion
@@ -178,7 +205,7 @@ namespace Atom.GraphProcessor.Editors
         {
             // 先取得新图的独占文档，绑定失败时旧图和历史保持原样。
             var historyLimit = Mathf.Max(50, GraphProcessorEditorSettings.CommandHistoryLimit.Value);
-            var next = new GraphEditDocument(graph, historyLimit);
+            var next = new GraphEditDocument(graph, historyLimit, IsReadOnlyProjection);
             Mount(next, graphOwner, graphAsset);
         }
 
@@ -188,6 +215,7 @@ namespace Atom.GraphProcessor.Editors
             var previous = EditDocument;
             var oldAsset = this.graphAsset;
             var oldParent = parentWindow;
+            var oldLayout = layout;
             var oldOwner = GraphOwner;
             try { BeforeLoad(graph, graphOwner, graphAsset); }
             catch { next.Dispose(); throw; }
@@ -206,6 +234,7 @@ namespace Atom.GraphProcessor.Editors
                 if (previous != null)
                 {
                     parentWindow = oldParent;
+                    layout = oldLayout;
                     try { BindDocument(previous, oldOwner, oldAsset); }
                     catch (Exception restore)
                     {
@@ -231,12 +260,17 @@ namespace Atom.GraphProcessor.Editors
 
             saveChangesMessage = "图有未保存的修改。关闭前是否保存？";
 
-            Toolbar = new GraphToolbarController(this);
-            Panels = new GraphPanelController(this);
-            Inspector = new GraphInspectorController(this);
+            var options = new GraphEditorOptions();
+            ConfigureEditor(options);
+            HasOutline = options.Outline && !IsReadOnlyProjection;
+            Toolbar = new GraphToolbarController(this, options);
+            if (layout?.ModelType != graph.ModelType || layout.ReadOnly != IsReadOnlyProjection)
+                layout = new GraphWindowLayout(graph, IsProjection, IsReadOnlyProjection);
+            Panels = new GraphPanelController(this, layout);
+            Inspector = options.Inspector ? new GraphInspectorController(this) : null;
             Variables = new GraphVariableController(this);
-            Library = new GraphLibraryController(this);
-            Preview = new GraphPreviewController(this);
+            Library = options.NodeLibrary && !IsProjection && !IsReadOnlyProjection ? new GraphLibraryController(this) : null;
+            Preview = IsReadOnlyProjection ? null : new GraphPreviewController(this);
             SelectionTools = new GraphSelectionController(this);
 
             this.graphView = NewGraphView();
@@ -244,6 +278,21 @@ namespace Atom.GraphProcessor.Editors
             this.graphView.Init();
             this.GraphViewContainer.Add(graphView);
 
+            bool readOnly = IsReadOnlyProjection;
+            rootVisualElement.Q("GraphToolbar").style.display = StyleKeyword.Null;
+            rootVisualElement.Q("GraphStatus").style.display = readOnly ? DisplayStyle.None : StyleKeyword.Null;
+            if (readOnly)
+            {
+                graphView.MiniMapActive = false;
+                Toolbar.BuildToolBar();
+                Toolbar.RefreshBreadcrumbs();
+                if (Inspector != null)
+                {
+                    Panels.BuildInspectorPanel();
+                    Panels.RestoreLayout();
+                }
+                return;
+            }
             BuildToolBar();
 
             GraphProcessorEditorSettings.MiniMapActive.OnValueChanged += OnMiniMapActiveChanged;
@@ -253,13 +302,14 @@ namespace Atom.GraphProcessor.Editors
             Toolbar.BuildStatusBar();
             Panels.BuildCanvasTools();
             Extensions = new GraphExtensionHost(this, Panels);
+            Panels.RestoreLayout();
             SetHasUnsavedChanges(EditDocument.IsDirty);
             SyncSubGraphs();
         }
 
         private void SyncSubGraphs()
         {
-            if (GraphProcessor == null || context == null || context.Session.IsEditing || context.Session.IsApplying ||
+            if (IsReadOnlyProjection || GraphProcessor == null || context == null || context.Session.IsEditing || context.Session.IsApplying ||
                 context.Session.IsNotifying || context.Session.IsDisposed || GraphProcessor.HasUnresolvedIssues) return;
             foreach (var node in GraphProcessor.Nodes.Values)
             {
@@ -289,10 +339,22 @@ namespace Atom.GraphProcessor.Editors
         }
 
         protected virtual void BuildToolBar() => Toolbar.BuildToolBar();
-        protected virtual void AddNodeProperties(BaseNodeView node, VisualElement container) => Inspector.AddNodeProperties(node, container);
+        protected static Button CreateGraphAction(string id, string icon, string text, Action action, int width) =>
+            BlueprintArt.ActionButton(id, icon, text, action, width);
+
+        protected static VisualElement CreateInspectorSection(string title, bool first = false, string icon = "config") =>
+            GraphInspectorController.CreateSectionHeader(title, first, icon);
+
+        protected void AddOutlineToggle() => Toolbar.AddOutlineToggle();
+        protected void AddInspectorToggle() => Toolbar.AddInspectorToggle();
+        protected virtual void AddNodeProperties(BaseNodeView node, VisualElement container) => Inspector?.AddNodeProperties(node, container);
+        protected virtual void AddGraphProperties(VisualElement container) => Inspector?.AddGraphProperties(container);
+        protected virtual void AddConnectionProperties(BaseConnectionView edge, VisualElement container) => Inspector?.AddConnectionProperties(edge, container);
+        internal void DrawGraphProperties(VisualElement container) => AddGraphProperties(container);
+        internal void DrawConnectionProperties(BaseConnectionView edge, VisualElement container) => AddConnectionProperties(edge, container);
         internal void DrawNodeProperties(BaseNodeView node, VisualElement container) => AddNodeProperties(node, container);
         protected virtual void Save() => Document.SaveDocument();
-        public void SaveAs() => Document.SaveDocument(true);
+        public void SaveAs() { if (IsReadOnlyProjection) return; if (IsProjection) Save(); else Document.SaveDocument(true); }
         public bool TrySaveAs(string path, out string error) => Document.TrySave(path ?? string.Empty, out error);
         public bool TrySave(out string error) => Document.TrySave(null, out error);
 
@@ -313,8 +375,8 @@ namespace Atom.GraphProcessor.Editors
         {
             Toolbar.RefreshBreadcrumbs();
             Panels.BuildInspectorPanel();
+            if (Library == null) return;
             Library.BuildItemLibraryPanel();
-            RefreshInspectorPanel();
             Library.RefreshItemLibraryPanel();
         }
 
@@ -325,10 +387,12 @@ namespace Atom.GraphProcessor.Editors
 
         internal void NavigateHistory(bool redo)
         {
+            if (IsReadOnlyProjection) return;
+            if (IsProjection) { OnProjectionHistory(redo); return; }
             var result = redo ? context.Session.Redo() : context.Session.Undo();
             if (result.IsFailure && result.Issues.Count > 0)
                 ShowNotification(new GUIContent(result.Issues[0].Message));
-            if (!Inspector.IsBound) RefreshInspectorPanel();
+            if (Inspector?.IsBound == false) RefreshInspectorPanel();
             Toolbar.RefreshStatus();
         }
 
@@ -345,14 +409,23 @@ namespace Atom.GraphProcessor.Editors
         }
         public void PreviewImport(string formatId, string text)
         {
+            if (IsReadOnlyProjection) throw new InvalidOperationException("只读图不支持导入。");
             if (Preview == null) throw new InvalidOperationException("请先打开图文档。");
             Preview.ClosePreview();
             var plan = GraphExchangeFormats.PlanImport(GraphProcessor, formatId, text);
             Preview.PreviewBatch("导入 " + formatId, plan);
         }
 
-        internal void RequestInspectorRefresh(BaseGraphView source) => Inspector?.RequestInspectorRefresh(source);
-        internal void RefreshInspectorPanel() => Inspector?.RefreshPanel();
+        internal void RequestInspectorRefresh(BaseGraphView source)
+        {
+            if (Inspector != null) Inspector.RequestInspectorRefresh(source);
+            else if (SelectionTools?.Tracing == true) SelectionTools.RefreshTrace();
+        }
+        internal void RefreshInspectorPanel()
+        {
+            if (Inspector != null) Inspector.RefreshPanel();
+            else if (SelectionTools?.Tracing == true) SelectionTools.RefreshTrace();
+        }
         internal void AddEditActions(ContextualMenuPopulateEvent evt) => Preview?.AddEditActions(evt);
         internal void PreviewEdit(string title, GraphEdit edit) => Preview?.PreviewEdit(title, edit);
         internal void OpenLibrarySearch(Vector2 panelPosition, PortProcessor source = null) => Library?.OpenLibrarySearch(panelPosition, source);
@@ -393,6 +466,8 @@ namespace Atom.GraphProcessor.Editors
             Variables?.Dispose();
             Panels?.Dispose();
             Toolbar?.Dispose();
+            // 切换标签也会触发 DetachFromPanelEvent，只有窗口释放画布时才解除节点绑定。
+            graphView?.Uninit();
             context?.Dispose();
             EditDocument?.Dispose();
             EditDocument = null;
@@ -485,27 +560,13 @@ namespace Atom.GraphProcessor.Editors
             if (subgraphAsset == null)
                 return;
 
-            // 每张子图保留独立窗口、命令栈、选择和视口。循环引用只切回原窗口。
-            if (FocusExisting(subgraphAsset, null) != null) return;
-            var type = GraphProcessorEditorUtil.GetViewType(subgraphAsset.GraphType);
-            var child = CreateInstance(type) as BaseGraphWindow;
-            if (!child) return;
-            child.Show();
-            child.LoadFromGraphAsset(subgraphAsset);
-            if (child.GraphProcessor == null)
-            {
-                child.Close();
-                return;
-            }
-            child.parentWindow = this;
-            child.Toolbar.RefreshBreadcrumbs();
-            child.Focus();
+            OpenDocument(subgraphAsset, null, child => child.LoadFromGraphAsset(subgraphAsset), this);
         }
 
         public virtual bool TryGoBackFromSubgraph()
         {
             if (!parentWindow) return false;
-            parentWindow.Focus();
+            parentWindow.FocusIfVisible();
             return true;
         }
 
@@ -528,28 +589,75 @@ namespace Atom.GraphProcessor.Editors
 
         #region Static
 
-        /// <summary> 从Graph类型获取对应的GraphWindow </summary>
+        /// <summary> 按图类型创建空窗口。打开已有图请使用 Open 指定复用方式。 </summary>
         public static BaseGraphWindow GetGraphWindow(Type graphType)
         {
             var windowType = GraphProcessorEditorUtil.GetViewType(graphType);
-            var windows = Resources.FindObjectsOfTypeAll(windowType);
-            BaseGraphWindow window = null;
-            foreach (var _window in windows)
+            if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+                return CreateInstance(windowType) as BaseGraphWindow;
+
+            // Unity 只提供泛型 CreateWindow，业务窗口类型由图注册表在运行时决定。
+            return (BaseGraphWindow)typeof(BaseGraphWindow)
+                .GetMethod(nameof(CreateGraphTab), System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
+                .MakeGenericMethod(windowType).Invoke(null, null);
+        }
+
+        private static T CreateGraphTab<T>() where T : BaseGraphWindow => CreateWindow<T>(typeof(T));
+
+        private void FocusIfVisible()
+        {
+            // 非当前标签的视图可能已从面板分离，仍需激活它所在的标签。
+            if (rootVisualElement.panel != null || docked) Focus();
+        }
+
+        // 同一个窗口类可以承载多种图。资产和内存图分开匹配，避免预览占用资产编辑窗口。
+        private static BaseGraphWindow FindTypeWindow(IGraphAsset asset, Type graphType)
+        {
+            var windowType = GraphProcessorEditorUtil.GetViewType(graphType);
+            BaseGraphWindow candidate = null;
+            foreach (var open in Resources.FindObjectsOfTypeAll<BaseGraphWindow>())
             {
-                if (_window.GetType() == windowType)
+                if (!open || open.GetType() != windowType || open.openingAsset != null || open.EditDocument == null) continue;
+                if (open.GraphAsset?.GetType() != asset?.GetType() || open.GraphProcessor?.ModelType != graphType) continue;
+                if (open == focusedWindow) return open;
+                if (!candidate || open.GetInstanceID() < candidate.GetInstanceID()) candidate = open;
+            }
+            return candidate;
+        }
+
+        private static BaseGraphWindow OpenDocument(IGraphAsset asset, Graph model,
+            Action<BaseGraphWindow> load, BaseGraphWindow parent = null, GraphWindowMode mode = GraphWindowMode.PerInstance)
+        {
+            var existing = FocusExisting(asset, model);
+            if (existing) return existing;
+
+            var graphType = asset?.GraphType ?? model.data?.GetType() ?? typeof(GraphData);
+            var reuse = mode == GraphWindowMode.PerType ? FindTypeWindow(asset, graphType) : null;
+            var window = reuse ? reuse : GetGraphWindow(graphType);
+            if (!window) return null;
+            try
+            {
+                var previous = window.EditDocument;
+                load(window);
+                // 用户取消切图或读取失败时，复用窗口仍然持有原文档。
+                if (window.EditDocument == null || window.EditDocument == previous) return null;
+                // 只在首次打开子图时记录父窗口，循环引用只聚焦已有窗口。
+                if (parent)
                 {
-                    window = _window as BaseGraphWindow;
-                    break;
+                    window.parentWindow = parent;
+                    window.Toolbar.RefreshBreadcrumbs();
+                }
+                window.FocusIfVisible();
+                return window;
+            }
+            finally
+            {
+                if (!reuse && window && window.EditDocument == null)
+                {
+                    if (window.rootVisualElement.panel != null) window.Close();
+                    else DestroyImmediate(window);
                 }
             }
-
-            if (window == null)
-            {
-                window = GetWindow(windowType) as BaseGraphWindow;
-            }
-
-            window.Focus();
-            return window;
         }
 
         private static IGraphAsset AssetOf(IGraphOwner owner) =>
@@ -564,58 +672,52 @@ namespace Atom.GraphProcessor.Editors
                 bool same = asset != null && (ReferenceEquals(open.openingAsset, asset) ||
                     ReferenceEquals(open.GraphAsset, asset) || asset is UnityObject target && target && target == open.UnityGraphAsset && open.EditDocument != null);
                 if (!same && (model == null || !ReferenceEquals(open.GraphProcessor?.Model, model))) continue;
-                if (open.rootVisualElement.panel != null) open.Focus();
+                open.FocusIfVisible();
                 return open;
             }
             return null;
         }
 
         /// <summary> 从GraphOwner打开Graph </summary>
-        public static BaseGraphWindow Open(IGraphOwner graphOwner)
+        public static BaseGraphWindow Open(IGraphOwner graphOwner) => Open(graphOwner, GraphWindowMode.PerInstance);
+
+        public static BaseGraphWindow Open(IGraphOwner graphOwner, GraphWindowMode mode)
         {
             var asset = AssetOf(graphOwner);
             var graph = asset == null ? graphOwner.Graph : null;
-            var existing = FocusExisting(asset, graph?.Model);
-            if (existing != null) return existing;
-            var window = GetGraphWindow(asset?.GraphType ?? graph.ModelType);
-            window.LoadFromGraphOwner(graphOwner);
-            return window;
+            return OpenDocument(asset, graph?.Model, window => window.Load(graph, graphOwner, asset), mode: mode);
         }
 
         /// <summary> 从GraphAssetOwner打开Graph </summary>
-        public static BaseGraphWindow Open(IGraphAssetOwner graphAssetOwner)
+        public static BaseGraphWindow Open(IGraphAssetOwner graphAssetOwner) => Open(graphAssetOwner, GraphWindowMode.PerInstance);
+
+        public static BaseGraphWindow Open(IGraphAssetOwner graphAssetOwner, GraphWindowMode mode)
         {
-            return Open((IGraphOwner)graphAssetOwner);
+            return Open((IGraphOwner)graphAssetOwner, mode);
         }
 
         /// <summary> 从GraphAsset打开Graph </summary>
-        public static BaseGraphWindow Open(IGraphAsset graphAsset)
+        public static BaseGraphWindow Open(IGraphAsset graphAsset) => Open(graphAsset, GraphWindowMode.PerInstance);
+
+        public static BaseGraphWindow Open(IGraphAsset graphAsset, GraphWindowMode mode)
         {
-            var existing = FocusExisting(graphAsset, null);
-            if (existing != null) return existing;
-            var window = GetGraphWindow(graphAsset.GraphType);
-            window.LoadFromGraphAsset(graphAsset);
-            return window;
+            return OpenDocument(graphAsset, null, window => window.LoadFromGraphAsset(graphAsset), mode: mode);
         }
 
         /// <summary> 打开Graph </summary>
-        public static BaseGraphWindow Open(BaseGraphProcessor graph)
+        public static BaseGraphWindow Open(BaseGraphProcessor graph) => Open(graph, GraphWindowMode.PerInstance);
+
+        public static BaseGraphWindow Open(BaseGraphProcessor graph, GraphWindowMode mode)
         {
-            var existing = FocusExisting(null, graph.Model);
-            if (existing != null) return existing;
-            var window = GetGraphWindow(graph.ModelType);
-            window.LoadFromGraphVM(graph);
-            return window;
+            return OpenDocument(null, graph.Model, window => window.LoadFromGraphVM(graph), mode: mode);
         }
 
         /// <summary> 打开Graph </summary>
-        public static BaseGraphWindow Open(Graph graph)
+        public static BaseGraphWindow Open(Graph graph) => Open(graph, GraphWindowMode.PerInstance);
+
+        public static BaseGraphWindow Open(Graph graph, GraphWindowMode mode)
         {
-            var existing = FocusExisting(null, graph);
-            if (existing != null) return existing;
-            var window = GetGraphWindow(graph.data.GetType());
-            window.LoadFromGraph(graph);
-            return window;
+            return OpenDocument(null, graph, window => window.LoadFromGraph(graph), mode: mode);
         }
 
         /// <summary> 双击资源 </summary>

@@ -21,7 +21,7 @@ namespace Atom.GraphProcessor.Editors
     internal interface IGraphPanelHost
     {
         GraphPanelController.ExtraPage AddPage(string id, string title, string icon, bool right, Action<VisualElement> draw);
-        void OpenPage(GraphPanelController.ExtraPage page, bool right);
+        void TogglePage(GraphPanelController.ExtraPage page);
     }
 }
 #endif
