@@ -14,9 +14,9 @@ namespace Atom.GraphProcessor.Editors
             internal Type Type;
             internal string Id, Title, Icon;
             internal bool Toolbar, Right, Removed;
-            internal Action<BaseGraphWindow> Execute;
-            internal Func<BaseGraphWindow, bool> Enabled;
-            internal Action<BaseGraphWindow, VisualElement> Draw;
+            internal Action<GraphEditorElement> Execute;
+            internal Func<GraphEditorElement, bool> Enabled;
+            internal Action<GraphEditorElement, VisualElement> Draw;
             public void Dispose()
             {
                 Removed = true;
@@ -37,12 +37,12 @@ namespace Atom.GraphProcessor.Editors
             return entry;
         }
 
-        public static IDisposable RegisterAction<T>(string id, string title, Action<BaseGraphWindow> execute,
-            Func<BaseGraphWindow, bool> enabled = null, bool toolbar = false, string icon = "config") where T : BaseGraphProcessor =>
+        public static IDisposable RegisterAction<T>(string id, string title, Action<GraphEditorElement> execute,
+            Func<GraphEditorElement, bool> enabled = null, bool toolbar = false, string icon = "config") where T : BaseGraphProcessor =>
             Add(new Entry { Type = typeof(T), Id = id, Title = title, Icon = icon, Toolbar = toolbar,
                 Execute = execute ?? throw new ArgumentNullException(nameof(execute)), Enabled = enabled });
 
-        public static IDisposable RegisterPanel<T>(string id, string title, Action<BaseGraphWindow, VisualElement> draw,
+        public static IDisposable RegisterPanel<T>(string id, string title, Action<GraphEditorElement, VisualElement> draw,
             bool right = false, bool toolbar = false, string icon = "layers") where T : BaseGraphProcessor =>
             Add(new Entry { Type = typeof(T), Id = id, Title = title, Icon = icon, Toolbar = toolbar, Right = right,
                 Draw = draw ?? throw new ArgumentNullException(nameof(draw)) });

@@ -11,8 +11,8 @@ namespace Atom.GraphProcessor.Editors
 {
     internal sealed class GraphSelectionController
     {
-        private readonly BaseGraphWindow window;
-        internal GraphSelectionController(BaseGraphWindow window) => this.window = window;
+        private readonly GraphEditorElement window;
+        internal GraphSelectionController(GraphEditorElement window) => this.window = window;
 
         internal bool Tracing { get; private set; }
         internal void ToggleTrace()

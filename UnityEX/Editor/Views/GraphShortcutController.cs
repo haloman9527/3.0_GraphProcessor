@@ -11,18 +11,18 @@ namespace Atom.GraphProcessor.Editors
 {
     internal sealed class GraphShortcutController : IDisposable
     {
-        private readonly BaseGraphWindow window;
+        private readonly GraphEditorElement window;
 
         private readonly Action<KeyDownEvent> fallback;
         private readonly VisualElement root;
         private bool disposed;
         private VisualElement panelRoot;
 
-        internal GraphShortcutController(BaseGraphWindow window, Action<KeyDownEvent> fallback)
+        internal GraphShortcutController(GraphEditorElement window, Action<KeyDownEvent> fallback)
         {
             this.window = window;
             this.fallback = fallback;
-            root = window.rootVisualElement;
+            root = window;
             root.RegisterCallback<KeyDownEvent>(DispatchShortcut, TrickleDown.TrickleDown);
             root.RegisterCallback<AttachToPanelEvent>(Attach);
             root.RegisterCallback<DetachFromPanelEvent>(Detach);
@@ -43,10 +43,30 @@ namespace Atom.GraphProcessor.Editors
         // 输入框提交或点击空白后，按键会直接发给面板根，绕开窗口内容树。
         private void OnPanelKey(KeyDownEvent evt)
         {
-            if (evt.target != panelRoot && !(evt.target is IMGUIContainer host && !root.Contains(host) && EditorWindow.focusedWindow == window)) return;
-            if (EditorWindow.focusedWindow != null && EditorWindow.focusedWindow != window) return;
+            if (!(evt.target is VisualElement target)) return;
+            // 面板根收到按键时，先按焦点找到唯一所属图，避免宿主或同窗其他图代为撤销。
+            if (target == panelRoot || target is IMGUIContainer && target.parent == panelRoot)
+            {
+                var focused = root.focusController?.focusedElement as VisualElement;
+                var owner = focused as GraphEditorElement ?? focused?.GetFirstAncestorOfType<GraphEditorElement>();
+                if (owner != null)
+                {
+                    if (owner == window) HandleDocumentShortcut(evt);
+                    return;
+                }
+            }
+            if (!window.Standalone) return;
+            // 独立窗口还接收宿主自己的输入框事件。其他嵌入图由各自的根处理。
+            if (target is GraphEditorElement || target.GetFirstAncestorOfType<GraphEditorElement>() != null) return;
+            if (root.parent != null && (target == root.parent || root.parent.Contains(target)))
+            {
+                HandleDocumentShortcut(evt);
+                return;
+            }
+            if (target != panelRoot && !(target is IMGUIContainer && EditorWindow.focusedWindow?.rootVisualElement.panel == root.panel)) return;
+            // 面板根本身即为派发目标时，以该面板为准。IMGUI 的跨窗口检查已在上方完成。
             if (root.focusController?.focusedElement is VisualElement focus && focus != panelRoot &&
-                focus != evt.target && focus != root && !root.Contains(focus)) return;
+                focus != target && focus != root && !root.Contains(focus)) return;
             HandleDocumentShortcut(evt);
         }
 
@@ -79,8 +99,8 @@ namespace Atom.GraphProcessor.Editors
             }
 
             // 延迟输入框在失焦时提交。等本次事件派发完再读取模型，避免保存上一个值。
-            var focus = window.rootVisualElement.focusController?.focusedElement as VisualElement;
-            for (var current = focus; current != null && current != window.rootVisualElement; current = current.parent)
+            var focus = window.focusController?.focusedElement as VisualElement;
+            for (var current = focus; current != null && current != window; current = current.parent)
             {
                 if (!(current is IMGUIContainer) && !current.ClassListContains("unity-base-text-field")) continue;
                 if (root.Contains(focus))
@@ -89,7 +109,7 @@ namespace Atom.GraphProcessor.Editors
                     root.tabIndex = -1;
                     root.Focus();
                 }
-                window.rootVisualElement.schedule.Execute(Run);
+                window.schedule.Execute(Run);
                 return true;
             }
             Run();
@@ -98,6 +118,11 @@ namespace Atom.GraphProcessor.Editors
 
         private void DispatchShortcut(KeyDownEvent evt)
         {
+            if (evt.target is VisualElement target)
+            {
+                var owner = target as GraphEditorElement ?? target.GetFirstAncestorOfType<GraphEditorElement>();
+                if (owner != window) return;
+            }
             if (window.IsReadOnlyProjection)
             {
                 if (evt.actionKey || evt.keyCode == KeyCode.Delete || evt.keyCode == KeyCode.Backspace ||

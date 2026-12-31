@@ -33,7 +33,8 @@ namespace Atom.GraphProcessor.Editors
 
         private BaseGraphProcessor viewModel;
         private GraphViewContext context;
-        private Atom.UnityEditors.EditorCoroutine.EditorCoroutine initialization;
+        private IVisualElementScheduledItem initialization;
+        private bool initialized;
         private readonly GraphMiniMapController miniMap;
 
         #endregion
@@ -44,7 +45,7 @@ namespace Atom.GraphProcessor.Editors
 
         public GraphViewContext Context => context;
 
-        public IGraphAsset GraphAsset => Context.graphWindow.GraphAsset;
+        public IGraphAsset GraphAsset => Context.Editor.GraphAsset;
 
         public Dictionary<long, BaseNodeView> NodeViews { get; } = new Dictionary<long, BaseNodeView>();
 
@@ -103,7 +104,7 @@ namespace Atom.GraphProcessor.Editors
 
         private void OnCanvasClick(ClickEvent evt)
         {
-            if (!Context.graphWindow.CanCreateNode || evt.button != 0 || evt.clickCount != 2 || evt.target != this && evt.target != contentViewContainer)
+            if (!Context.Editor.CanCreateNode || evt.button != 0 || evt.clickCount != 2 || evt.target != this && evt.target != contentViewContainer)
                 return;
 
             OpenNodeMenuAt(evt.position);
@@ -171,7 +172,18 @@ namespace Atom.GraphProcessor.Editors
             if (!Context.Session.IsReadOnly) this.AddManipulator(new SelectionDragger());
             else RegisterCallback<ContextualMenuPopulateEvent>(e => e.StopImmediatePropagation(), TrickleDown.TrickleDown);
             this.AddManipulator(new RectangleSelector());
-            initialization = Context.graphWindow.StartCoroutine(InitCoroutine());
+            initialized = true;
+            var stages = InitCoroutine();
+            // 独立创建的未挂载视图没有面板调度器，立即完成装配。
+            if (Context.Editor.panel == null) { while (stages.MoveNext()) { } }
+            else
+            {
+                void Step()
+                {
+                    if (initialized && stages.MoveNext()) initialization = schedule.Execute(Step);
+                }
+                Step();
+            }
 
             IEnumerator InitCoroutine()
             {
@@ -189,7 +201,7 @@ namespace Atom.GraphProcessor.Editors
                 viewTransform.position = pan;
                 viewTransform.scale = new Vector3(zoom, zoom, 1);
 
-                if (Context.graphWindow.CanCreateNode) nodeCreationRequest = NodeCreationRequest;
+                if (Context.Editor.CanCreateNode) nodeCreationRequest = NodeCreationRequest;
                 graphViewChanged = OnGraphViewChangedCallback;
                 viewTransformChanged = OnViewTransformChanged;
 
@@ -215,14 +227,15 @@ namespace Atom.GraphProcessor.Editors
 
                 // 视口外的内容由 GraphView 裁剪，保留节点完整布局以便首次显示和缩放定位。
                 OnCreated();
-                schedule.Execute(() => Context.graphWindow.BlueprintReady(this));
+                schedule.Execute(() => Context.Editor.BlueprintReady(this));
             }
         }
 
         internal void Uninit()
         {
-            if (initialization == null) return;
-            Context.graphWindow.StopCoroutine(initialization);
+            if (!initialized) return;
+            initialized = false;
+            initialization?.Pause();
             initialization = null;
             ClearPortCompatibilityPreview();
             if (menuProvider != null)
@@ -614,15 +627,15 @@ namespace Atom.GraphProcessor.Editors
 
         private void OpenNodeMenuAt(Vector2 panelPosition)
         {
-            if (!Context.graphWindow.CanCreateNode) return;
-            if (Context.graphWindow.IsProjection) Context.graphWindow.CreateProjectionNode();
-            else Context.graphWindow.OpenLibrarySearch(panelPosition);
+            if (!Context.Editor.CanCreateNode) return;
+            if (Context.Editor.IsProjection) Context.Editor.CreateProjectionNode();
+            else Context.Editor.OpenLibrarySearch(panelPosition);
         }
 
         private void NodeCreationRequest(NodeCreationContext c)
         {
-            var window = Context.graphWindow;
-            OpenNodeMenuAt(window.rootVisualElement.LocalToWorld(c.screenMousePosition - window.position.position));
+            var window = Context.Editor;
+            OpenNodeMenuAt(UnityEngine.GUIUtility.ScreenToGUIPoint(c.screenMousePosition));
         }
 
         /// <summary> GraphView发生改变时调用 </summary>
@@ -723,7 +736,7 @@ namespace Atom.GraphProcessor.Editors
         // 视口属于本机编辑会话，公共资产仅提供初始值。
         private string ViewportKey()
         {
-            var asset = Context?.graphWindow?.UnityGraphAsset;
+            var asset = Context?.Editor?.UnityGraphAsset;
             if (!asset || !UnityEditor.AssetDatabase.TryGetGUIDAndLocalFileIdentifier(asset, out string guid, out long localId)) return null;
             return "Atom.Graph.View." + guid + "." + localId;
         }

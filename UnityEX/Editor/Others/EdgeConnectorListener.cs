@@ -53,7 +53,7 @@ namespace Atom.GraphProcessor.Editors
 
             if (!graph.CanDrop(output, input))
             {
-                graph.Context.graphWindow.ShowNotification(new GUIContent("端口不兼容，原连接已保留"));
+                graph.Context.Editor.ShowNotification(new GUIContent("端口不兼容，原连接已保留"));
                 return;
             }
             var from = output.ViewModel;
@@ -67,7 +67,7 @@ namespace Atom.GraphProcessor.Editors
             if (match.Kind == PortConversionKind.Explicit)
             {
                 var menu = new UnityEditor.GenericMenu();
-                var window = graph.Context.graphWindow;
+                var window = graph.Context.Editor;
                 var revision = graph.Context.Session.Revision;
                 var start = graph.contentViewContainer.WorldToLocal(output.Connector.worldBound.center);
                 var end = graph.contentViewContainer.WorldToLocal(input.Connector.worldBound.center);
@@ -87,7 +87,7 @@ namespace Atom.GraphProcessor.Editors
                 foreach (var choice in match.Choices)
                     menu.AddItem(new GUIContent(choice.Label, choice.Id), false, () =>
                     {
-                        if (!window || window.GraphView != graph || graph.Context.Session.Revision != revision) return;
+                        if (window.IsDisposed || window.GraphView != graph || graph.Context.Session.Revision != revision) return;
                         try { graph.Context.Do(PortConversionProcessor.Insert(from, to, choice.Id, position, oldConnection)); }
                         catch (System.ArgumentException e) { window.ShowNotification(new GUIContent(e.Message)); }
                     });
@@ -138,8 +138,7 @@ namespace Atom.GraphProcessor.Editors
                 return;
             }
 
-            var window = graph.Context.graphWindow;
-            graph.OpenNodeMenuForPort(sourcePort, window.position.position + window.rootVisualElement.WorldToLocal(position));
+            graph.OpenNodeMenuForPort(sourcePort, position);
         }
     }
 }

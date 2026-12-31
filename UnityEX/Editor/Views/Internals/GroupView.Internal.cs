@@ -65,7 +65,13 @@ namespace Atom.GraphProcessor.Editors
         {
             this.ViewModel = group;
             this.Owner = graphView;
-            this.title = ViewModel.GroupName;
+            // Unity 的 Group.title 需要已挂载的面板。离屏构建时先填充标题控件。
+            if (panel != null) title = ViewModel.GroupName;
+            else
+            {
+                TitleLabel.text = ViewModel.GroupName;
+                TitleField.SetValueWithoutNotify(ViewModel.GroupName);
+            }
             this.style.backgroundColor = ViewModel.BackgroundColor.ToColor();
             this.style.unityBackgroundImageTintColor = ViewModel.BackgroundColor.ToColor();
             this.BackgroudColorField.SetValueWithoutNotify(ViewModel.BackgroundColor.ToColor());

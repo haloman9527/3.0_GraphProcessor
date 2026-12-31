@@ -195,7 +195,21 @@ window.Refresh();
 
 ## 编辑器功能配置
 
-在业务窗口中重写 `ConfigureEditor`。普通编辑窗口默认启用检查器、节点库和节点大纲。每次绑定图时读取配置，未启用的面板不会注册到工具栏、菜单和快捷键，也不会从布局中打开。原有停靠偏好保留到下次启用。
+完整图编辑器是 `GraphEditorElement : VisualElement`。独立窗口通过 `BaseGraphWindow.Open(asset)?.Editor` 访问它。嵌入已有 UI Toolkit 容器时，直接添加组件。
+
+~~~csharp
+var editor = new GraphEditorElement(new GraphEditorOptions { Toolbar = false, StatusBar = false });
+container.Add(editor);
+editor.LoadFromGraphAsset(asset);
+
+var preview = new GraphEditorElement(new GraphEditorOptions { ReadOnly = true });
+container.Add(preview);
+preview.LoadFromGraphAsset(asset);
+~~~
+
+同一宿主中的组件分别管理编辑会话、快捷键和布局。监听 `DirtyChanged` 处理保存提示，监听 `Notification` 显示消息。临时移除保留会话，永久移除前先处理未保存修改，再调用 `Dispose()`。清空当前文档使用 `ClearDocument()`。`Blackboard`、`CanvasTools`、`Toolbar` 和 `StatusBar` 可独立关闭。
+
+在业务组件中重写 `ConfigureEditor`。普通编辑窗口默认启用检查器、节点库和节点大纲。每次绑定图时读取配置，未启用的面板不会注册到工具栏、菜单和快捷键，也不会从布局中打开。原有停靠偏好保留到下次启用。
 
 ```csharp
 protected override void ConfigureEditor(GraphEditorOptions options)
@@ -225,7 +239,7 @@ BaseGraphWindow.Open(asset, GraphWindowMode.PerType);     // 同类资源共用�
 
 业务窗口可调用 `PingNode(id)` 将节点居中并短暂高亮，目标不存在时返回 false。使用 `CreateNodeLink(id)` 创建导航按钮，单击保留选择、缩放与检查器，双击选中并显示目标属性。黑板引用计数单击依次定位，双击选中全部引用。
 
-`BaseGraphWindow` 负责窗口生命周期、装配控制器和业务扩展入口。业务窗口仍可重写 `BeforeLoad`、`AfterLoad`、`BuildToolBar`、`AddNodeProperties` 和 `Save`。要保留默认界面和保存校验，请调用对应的基类实现。通过 `GraphView.Context.Session` 修改文档，切图后重新获取当前会话。
+`BaseGraphWindow` 管理独立窗口生命周期和复用。覆盖 `CreateEditor()` 返回业务组件。节点通过 `Owner.Context.Editor` 访问当前组件，扩展回调同样接收组件。业务组件可以重写 `BeforeLoad`、`AfterLoad`、`BuildToolBar`、`AddNodeProperties` 和 `Save`。要保留默认界面和保存校验，请调用对应的基类实现。通过 `GraphView.Context.Session` 修改文档，切图后重新获取当前会话。
 
 | 生命周期 | 控制器 | 职责 |
 | --- | --- | --- |

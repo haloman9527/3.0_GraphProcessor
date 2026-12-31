@@ -11,8 +11,8 @@ namespace Atom.GraphProcessor.Editors
 {
     internal sealed partial class GraphLibraryController : IDisposable
     {
-        private readonly BaseGraphWindow window;
-        internal GraphLibraryController(BaseGraphWindow window) => this.window = window;
+        private readonly GraphEditorElement window;
+        internal GraphLibraryController(GraphEditorElement window) => this.window = window;
 
         private VisualElement itemLibraryBody => window.Panels.LibraryBody;
         internal void FocusSearch() => itemLibrarySearch?.Focus();
@@ -356,7 +356,7 @@ namespace Atom.GraphProcessor.Editors
             if (previewRow == row || pane != (popupLibrary ?? sidebarLibrary)) return;
             HideLibraryPreview();
             if (!(row.userData is LibraryItem item) || item.Section != null || row.panel == null) return;
-            var root = window.rootVisualElement;
+            var root = window;
             var bounds = root.contentRect;
             var anchor = root.WorldToLocal(pane.List.parent.worldBound);
             const float gap = 8;
@@ -419,10 +419,10 @@ namespace Atom.GraphProcessor.Editors
             CloseLibraryPopup(false);
             var layer = libraryLayer = new VisualElement { name = "NodeSearchLayer" };
             layer.StretchToParentSize();
-            window.rootVisualElement.Add(layer);
+            window.Add(layer);
             layer.RegisterCallback<PointerDownEvent>(evt => { if (evt.target == layer) { CloseLibraryPopup(); evt.StopPropagation(); } });
-            var anchor = window.rootVisualElement.WorldToLocal(panelPosition);
-            var bounds = window.rootVisualElement.contentRect;
+            var anchor = window.WorldToLocal(panelPosition);
+            var bounds = window.contentRect;
             float width = Mathf.Min(354, bounds.width), height = Mathf.Min(426, bounds.height);
             var box = new VisualElement { name = "NodeSearchPopup", style = { position = Position.Absolute,
                 left = Mathf.Clamp(anchor.x, 0, bounds.width - width), top = Mathf.Clamp(anchor.y, 0, bounds.height - height),

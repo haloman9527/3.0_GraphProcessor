@@ -23,6 +23,11 @@ using Atom.GraphProcessor.Editors;
 [CustomView(typeof(SampleGraph))]
 public class SampleGraphWindow : BaseGraphWindow
 {
+    protected override GraphEditorElement CreateEditor() => new SampleGraphEditorElement();
+}
+
+public sealed class SampleGraphEditorElement : GraphEditorElement
+{
     protected override BaseGraphView NewGraphView() => new SampleGraphView();
 
 }

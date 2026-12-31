@@ -209,11 +209,18 @@ namespace Atom.GraphProcessor.Editors
             if (window.CanCreateNode) Line("Space 创建节点。");
             Line("工具栏按钮独立开关各个标签。点击侧栏标签切换当前页，左右两侧可同时显示。拖动侧栏靠近画布的一边调宽。拖变量到画布选择读写，Ctrl 拖动读取，Alt 拖动写入。未接线的默认值输入可右键提升为变量。");
             Line("点击工具栏最左侧的原子图标可访问图操作和视图设置。Ctrl / Cmd + S 保存到 Unity 资产。面板及缩放不计入图历史。");
-            window.rootVisualElement.Add(helpLayer);
+            window.Add(helpLayer);
             close.Focus();
         }
 
-        internal void BuildCanvasTools()
+        internal void BuildCanvasTools(bool visible)
+        {
+            if (visible) BuildCanvasOverlay();
+            window.GraphViewContainer.RegisterCallback<GeometryChangedEvent>(ResizeCanvas);
+            if (window.HasOutline) BuildOutline();
+            window.Context.Session.Changed += BlueprintChanged;
+        }
+        private void BuildCanvasOverlay()
         {
             canvasTools = new VisualElement { name = "CanvasTools", pickingMode = PickingMode.Ignore };
             canvasTools.StretchToParentSize();
@@ -243,14 +250,11 @@ namespace Atom.GraphProcessor.Editors
             bottom.Add(GraphToolbarController.Separator());
             bottom.Add(BlueprintArt.ActionButton("ZoomFit", "fit", null, FitBlueprint, 32, "适应全图"));
             canvasTools.Add(bottom);
-            window.GraphViewContainer.RegisterCallback<GeometryChangedEvent>(ResizeCanvas);
-            if (window.HasOutline) BuildOutline();
-            window.Context.Session.Changed += BlueprintChanged;
         }
         private void ResizeCanvas(GeometryChangedEvent evt)
         {
-            canvasTools.EnableInClassList("bp-short", evt.newRect.width <= 490);
-            canvasTools.EnableInClassList("bp-tiny", evt.newRect.width <= 215);
+            canvasTools?.EnableInClassList("bp-short", evt.newRect.width <= 490);
+            canvasTools?.EnableInClassList("bp-tiny", evt.newRect.width <= 215);
             RestoreOutlinePosition();
             if (evt.oldRect.width > 0 && evt.oldRect.size != evt.newRect.size && window.GraphProcessor is IBlueprintDocument && window.GraphView.NodeViews.Count > 0)
                 ReframeAfterLayout();
@@ -351,7 +355,7 @@ namespace Atom.GraphProcessor.Editors
             float z = Mathf.Clamp(Mathf.Min((area.width - 18) / (right - left), (area.height - 118) / (bottom - top)), .05f, 1.55f);
             var pos = new Vector3((area.width - (right + left) * z) / 2, (area.height - (bottom + top) * z) / 2 + 2);
             window.GraphView.UpdateViewTransform(pos, new Vector3(z, z, 1));
-            zoomText.text = $"{Mathf.RoundToInt(z * 100)}%";
+            UpdateZoom(Mathf.RoundToInt(z * 100));
         }
         private void ClearBlueprint()
         {

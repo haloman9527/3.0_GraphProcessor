@@ -139,7 +139,7 @@ namespace Atom.GraphProcessor.Editors
                 foreach (var edge in ViewModel.QuarantinedConnections.Where(e => e.FromPort == port || e.ToPort == port))
                 {
                     var peer = edge.FromPort == port ? edge.ToNode : edge.FromNode;
-                    evt.menu.AppendAction($"定位关联节点/{peer.Title} · #{peer.ID} · 连线 #{edge.ID}", _ => Context.graphWindow.PingNode(peer.ID));
+                    evt.menu.AppendAction($"定位关联节点/{peer.Title} · #{peer.ID} · 连线 #{edge.ID}", _ => Context.Editor.PingNode(peer.ID));
                     var path = $"修复连线 #{edge.ID} · {peer.Title}/";
                     var remove = new RepairPortCommand(port, connection: edge);
                     if (remove.CanApply(out _)) evt.menu.AppendAction(path + "断开此连线", _ => Context.Do(remove));
@@ -222,7 +222,7 @@ namespace Atom.GraphProcessor.Editors
             });
 
             evt.menu.AppendSeparator();
-            Context?.graphWindow?.AddEditActions(evt);
+            Context?.Editor?.AddEditActions(evt);
             evt.menu.AppendAction("Selection/Frame", _ => FrameSelection(), _ => selection.Count > 0 ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Disabled);
             evt.menu.AppendAction("Selection/Copy", _ => CopySelectionToClipboard(), _ => selection.Count > 0 ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Disabled);
             evt.menu.AppendAction("Selection/Cut", _ => CutSelectionToClipboard(), _ => selection.Count > 0 ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Disabled);
@@ -294,7 +294,7 @@ namespace Atom.GraphProcessor.Editors
         internal bool CreateFromCatalog(NodeMenuWindow.INodeEntry entry, InternalVector2Int position,
             PortProcessor source, string targetName)
         {
-            if (entry == null || Context.graphWindow.GraphView != this) return false;
+            if (entry == null || Context.Editor.GraphView != this) return false;
             var node = entry.CreateNode(ViewModel, position);
             if (node == null) return false;
             if (source == null) Context.Do(new AddNodeCommand(ViewModel, node));
@@ -303,7 +303,7 @@ namespace Atom.GraphProcessor.Editors
                 if (source.Owner?.Owner != ViewModel || !source.Owner.Ports.TryGetValue(source.Name, out var live) ||
                     live != source || targetName == null || !node.Ports.TryGetValue(targetName, out var target))
                 {
-                    Context.graphWindow.ShowNotification(new GUIContent("端口已变化，请重新连接"));
+                    Context.Editor.ShowNotification(new GUIContent("端口已变化，请重新连接"));
                     return false;
                 }
                 var from = source.Direction.IsInput() ? target : source;
@@ -338,7 +338,7 @@ namespace Atom.GraphProcessor.Editors
         protected virtual void UpdateInspector()
         {
             // 图内选择只更新所属窗口，保持 Unity 的全局选择不变。
-            Context?.graphWindow?.RequestInspectorRefresh(this);
+            Context?.Editor?.RequestInspectorRefresh(this);
         }
 
         protected virtual bool IsCompatible(BasePortView fromPortView, BasePortView toPortView, NodeAdapter nodeAdapter)
@@ -378,11 +378,11 @@ namespace Atom.GraphProcessor.Editors
             }
         }
 
-        internal void OpenNodeMenuForPort(BasePortView sourcePortView, Vector2 screenPosition)
+        internal void OpenNodeMenuForPort(BasePortView sourcePortView, Vector2 panelPosition)
         {
             if (sourcePortView?.ViewModel == null) return;
-            var window = Context.graphWindow;
-            window.OpenLibrarySearch(window.rootVisualElement.LocalToWorld(screenPosition - window.position.position), sourcePortView.ViewModel);
+            var window = Context.Editor;
+            window.OpenLibrarySearch(panelPosition, sourcePortView.ViewModel);
         }
 
         internal void ShowPortCompatibilityPreview(BasePortView sourcePortView)

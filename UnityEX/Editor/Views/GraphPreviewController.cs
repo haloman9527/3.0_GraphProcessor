@@ -11,8 +11,8 @@ namespace Atom.GraphProcessor.Editors
 {
     internal sealed class GraphPreviewController : IDisposable
     {
-        private readonly BaseGraphWindow window;
-        internal GraphPreviewController(BaseGraphWindow window) => this.window = window;
+        private readonly GraphEditorElement window;
+        internal GraphPreviewController(GraphEditorElement window) => this.window = window;
 
         internal bool IsOpen => previewPanel != null;
 

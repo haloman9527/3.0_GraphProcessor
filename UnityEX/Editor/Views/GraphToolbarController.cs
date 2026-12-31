@@ -9,9 +9,9 @@ namespace Atom.GraphProcessor.Editors
 {
     internal sealed class GraphToolbarController : IDisposable
     {
-        private readonly BaseGraphWindow window;
+        private readonly GraphEditorElement window;
         private readonly GraphEditorOptions options;
-        internal GraphToolbarController(BaseGraphWindow window, GraphEditorOptions options)
+        internal GraphToolbarController(GraphEditorElement window, GraphEditorOptions options)
         {
             this.window = window;
             this.options = options;
@@ -75,10 +75,9 @@ namespace Atom.GraphProcessor.Editors
             breadcrumbContainer.Add(breadcrumbPath);
             breadcrumbIcon = new Image { name = "GraphIcon" };
             breadcrumbContainer.Insert(0, breadcrumbIcon);
-            EditorApplication.projectChanged += RefreshBreadcrumbs;
             window.ToolbarLeft.Add(breadcrumbContainer);
-            window.rootVisualElement.RegisterCallback<GeometryChangedEvent>(AdaptBlueprint);
-            UpdateBreakpoints(window.rootVisualElement.layout.width);
+            window.RegisterCallback<GeometryChangedEvent>(AdaptBlueprint);
+            UpdateBreakpoints(window.layout.width);
             if (window.IsReadOnlyProjection)
             {
                 AddInspectorToggle();
@@ -96,7 +95,7 @@ namespace Atom.GraphProcessor.Editors
                 libraryButton = BlueprintArt.ActionButton("LibraryToggle", "graph", "节点库", window.Panels.ToggleLibrary, 77, "节点库 · 搜索节点，双击或回车添加");
                 window.ToolbarRight.Add(libraryButton);
             }
-            if (!window.IsProjection && GraphCapabilities.AllowsVariables(window.GraphProcessor))
+            if (window.HasBlackboard)
             {
                 blackboardButton = BlueprintArt.ActionButton("BlackboardToggle", "number", "黑板", window.Panels.ToggleBlackboard, 65, "黑板 · 管理图变量");
                 window.ToolbarRight.Add(blackboardButton);
@@ -136,12 +135,12 @@ namespace Atom.GraphProcessor.Editors
         private void UpdateBreakpoints(float width)
         {
             var projection = window.IsProjection || window.IsReadOnlyProjection;
-            window.rootVisualElement.EnableInClassList("gp-projection-toolbar", projection);
-            window.rootVisualElement.EnableInClassList("gp-icon-actions", projection && !window.IsReadOnlyProjection && width <= 1250);
-            window.rootVisualElement.EnableInClassList("bp-narrow", width <= 1050);
-            window.rootVisualElement.EnableInClassList("bp-compact", width <= 850);
-            window.rootVisualElement.EnableInClassList("bp-small", width <= 600);
-            window.rootVisualElement.EnableInClassList("bp-tight-toolbar", width <= 360);
+            window.EnableInClassList("gp-projection-toolbar", projection);
+            window.EnableInClassList("gp-icon-actions", projection && !window.IsReadOnlyProjection && width <= 1250);
+            window.EnableInClassList("bp-narrow", width <= 1050);
+            window.EnableInClassList("bp-compact", width <= 850);
+            window.EnableInClassList("bp-small", width <= 600);
+            window.EnableInClassList("bp-tight-toolbar", width <= 360);
         }
         private void ShowGraphMenu() => BuildGraphMenu().ShowAsContext();
 
@@ -166,7 +165,7 @@ namespace Atom.GraphProcessor.Editors
             if (window.Inspector != null) Item("检查器", window.Panels.ToggleInspector, window.Panels.InspectorOpen);
             if (window.Library != null) Item("节点库", window.Panels.ToggleLibrary, window.Panels.LibraryOpen);
             if (window.HasOutline) Item("节点大纲", window.Panels.ToggleOutlineTab, window.Panels.OutlineOpen);
-            if (!window.IsProjection && GraphCapabilities.AllowsVariables(window.GraphProcessor)) Item("黑板", window.Panels.ToggleBlackboard, window.Panels.BlackboardOpen);
+            if (window.HasBlackboard) Item("黑板", window.Panels.ToggleBlackboard, window.Panels.BlackboardOpen);
             Item("小地图", () => GraphProcessorEditorSettings.MiniMapActive.Value = !GraphProcessorEditorSettings.MiniMapActive.Value, window.GraphView.MiniMapActive);
             Item("吸附", () => GraphProcessorEditorSettings.GridSnapActive.Value = !GraphProcessorEditorSettings.GridSnapActive.Value, GraphProcessorEditorSettings.GridSnapActive.Value);
             if (window.IsProjection)
@@ -175,23 +174,24 @@ namespace Atom.GraphProcessor.Editors
                 return menu;
             }
             menu.AddSeparator("");
-            Item("诊断/检查当前图", () => diagnostics.Show(false));
-            Item("诊断/选中节点的依赖", () => diagnostics.Show(true));
-            Item("诊断/检查项目图资产", GraphAssetDiagnosticsWindow.ScanProject);
+            if (diagnostics != null) Item("诊断/检查当前图", () => diagnostics.Show(false));
+            if (diagnostics != null) Item("诊断/选中节点的依赖", () => diagnostics.Show(true));
+            if (diagnostics != null) Item("诊断/检查项目图资产", GraphAssetDiagnosticsWindow.ScanProject);
             window.Extensions?.AppendMenu(menu);
             Item("图标库", GraphIconPicker.OpenLibrary);
             Item("操作说明", window.Panels.ShowGraphHelp);
             return menu;
         }
 
-        internal void BuildStatusBar()
+        internal void BuildStatusBar(bool visible)
         {
-            status = window.rootVisualElement.Q("GraphStatus");
+            status = window.Q("GraphStatus");
+            statusUpdate = window.schedule.Execute(RefreshStatus).Every(300);
+            if (!visible) { RefreshStatus(); return; }
             diagnostics = new GraphDiagnosticsController(window, status);
             counts = new Label();
             status.Add(counts);
             RefreshStatus();
-            statusUpdate = status.schedule.Execute(RefreshStatus).Every(300);
         }
 
         internal void RefreshStatus()
@@ -220,7 +220,7 @@ namespace Atom.GraphProcessor.Editors
                 lastNodes = graph.Nodes.Count;
                 lastEdges = graph.Connections.Count;
                 lastZoom = zoom;
-                counts.text = $"{lastNodes} 节点　·　{lastEdges} 连线";
+                if (counts != null) counts.text = $"{lastNodes} 节点　·　{lastEdges} 连线";
                 window.Panels.UpdateZoom(lastZoom);
             }
             diagnostics?.RefreshIfNeeded();
@@ -229,7 +229,9 @@ namespace Atom.GraphProcessor.Editors
 
         internal void RefreshBreadcrumbs()
         {
-            if (breadcrumbPath == null || window.GraphProcessor == null) return;
+            if (window.GraphProcessor == null) return;
+            window.SetTitle(GraphName);
+            if (breadcrumbPath == null) return;
             var asset = window.UnityGraphAsset;
             var assetPath = asset ? AssetDatabase.GetAssetPath(asset) : string.Empty;
             var presentation = window.GraphAsset as IGraphAssetPresentation;
@@ -242,27 +244,24 @@ namespace Atom.GraphProcessor.Editors
             // 子图优先保留导航链。独立资产显示所在目录，悬停可查看完整路径。
             var path = lastName;
             if (window.UnityGraphOwner && window.UnityGraphOwner != asset) path = window.UnityGraphOwner.name + "  /  " + path;
-            else if (!window.ParentWindow && !string.IsNullOrEmpty(assetPath))
+            else if (window.ParentEditor == null && !string.IsNullOrEmpty(assetPath))
             {
                 var folder = System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(assetPath));
                 if (!string.IsNullOrEmpty(folder)) path = folder + "  /  " + path;
             }
-            for (var ancestor = window.ParentWindow; ancestor; ancestor = ancestor.ParentWindow)
+            for (var ancestor = window.ParentEditor; ancestor != null && !ancestor.IsDisposed; ancestor = ancestor.ParentEditor)
                 if (ancestor.UnityGraphAsset) path = ancestor.UnityGraphAsset.name + "  /  " + path;
             if (!string.IsNullOrWhiteSpace(lastSubtitle)) path += "  ·  " + lastSubtitle.Trim();
-            breadcrumbPath.text = path + (window.hasUnsavedChanges ? " •" : string.Empty);
+            breadcrumbPath.text = path + (window.HasUnsavedChanges ? " •" : string.Empty);
             breadcrumbPath.tooltip = string.IsNullOrEmpty(assetPath) ? path : assetPath;
-            if (window.titleContent.text != lastName)
-                window.titleContent = new GUIContent(lastName, window.titleContent.image);
-            var help = window.rootVisualElement.Q<Label>("GraphHelpTitle");
+            var help = window.Q<Label>("GraphHelpTitle");
             if (help != null) help.text = lastName + " · 交互说明";
-            if (breadcrumbBackButton != null) breadcrumbBackButton.style.display = window.ParentWindow ? DisplayStyle.Flex : DisplayStyle.None;
+            if (breadcrumbBackButton != null) breadcrumbBackButton.style.display = window.ParentEditor != null ? DisplayStyle.Flex : DisplayStyle.None;
         }
 
         public void Dispose()
         {
-            EditorApplication.projectChanged -= RefreshBreadcrumbs;
-            window.rootVisualElement.UnregisterCallback<GeometryChangedEvent>(AdaptBlueprint);
+            window.UnregisterCallback<GeometryChangedEvent>(AdaptBlueprint);
             statusUpdate?.Pause();
             status?.Clear();
             diagnostics?.Dispose();

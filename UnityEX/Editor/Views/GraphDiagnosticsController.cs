@@ -7,7 +7,7 @@ namespace Atom.GraphProcessor.Editors
 {
     internal sealed class GraphDiagnosticsController : IDisposable
     {
-        private readonly BaseGraphWindow window;
+        private readonly GraphEditorElement window;
         private readonly IGraphNavigation navigation;
         private readonly GraphEditSession session;
         private readonly Button badge, problems, dependencies;
@@ -21,7 +21,7 @@ namespace Atom.GraphProcessor.Editors
         private int filter;
         private readonly Button severity;
 
-        internal GraphDiagnosticsController(BaseGraphWindow window, VisualElement status)
+        internal GraphDiagnosticsController(GraphEditorElement window, VisualElement status)
         {
             this.window = window;
             navigation = window.Navigation;

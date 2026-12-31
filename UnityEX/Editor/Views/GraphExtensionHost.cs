@@ -12,15 +12,15 @@ namespace Atom.GraphProcessor.Editors
 {
     internal sealed class GraphExtensionHost : IDisposable
     {
-        private readonly BaseGraphWindow window;
+        private readonly GraphEditorElement window;
         private readonly IGraphPanelHost panels;
         private readonly GraphEditDocument document;
         private readonly List<(Entry entry, Button button, GraphPanelController.ExtraPage page)> items = new();
         private bool disposed;
-        private bool Current => !disposed && window && window.EditDocument == document && !document.IsClosed;
+        private bool Current => !disposed && !window.IsDisposed && window.EditDocument == document && !document.IsClosed;
         private bool Ready => Current && !document.Session.IsEditing && !document.Session.IsApplying && !document.Session.IsFaulted;
 
-        internal GraphExtensionHost(BaseGraphWindow window, IGraphPanelHost panels)
+        internal GraphExtensionHost(GraphEditorElement window, IGraphPanelHost panels)
         {
             this.window = window;
             this.panels = panels;
@@ -38,7 +38,7 @@ namespace Atom.GraphProcessor.Editors
                     }
                 });
                 Button button = null;
-                if (entry.Toolbar)
+                if (entry.Toolbar && window.HasToolbar)
                 {
                     button = BlueprintArt.ActionButton("Extension-" + entry.Id, entry.Icon, entry.Title,
                         () => Invoke(entry, page), 41 + 13 * entry.Title.Length);

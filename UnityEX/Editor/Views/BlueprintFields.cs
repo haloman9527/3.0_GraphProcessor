@@ -40,7 +40,7 @@ namespace Atom.GraphProcessor.Editors
                     if (!Editable()) return;
                     try { context.SetParameter(node, parameter.Name, value); }
                     catch (Exception ex) when (ex is ArgumentException || ex is OverflowException)
-                    { context.graphWindow?.ShowNotification(new GUIContent(ex.Message)); }
+                    { context.Editor?.ShowNotification(new GUIContent(ex.Message)); }
                 }
             };
             var result = context.Editors.Create(new PropertyEditorContext { Label = inline ? null : parameter.Label,
@@ -76,7 +76,7 @@ namespace Atom.GraphProcessor.Editors
                 result.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
             }
             if (!preview) BindScrubber(result, context.Session, parameter.Name, () => context.Session.BeginParameterEdit(node, parameter.Name),
-                binding, Editable, message => context.graphWindow?.ShowNotification(new GUIContent(message)));
+                binding, Editable, message => context.Editor?.ShowNotification(new GUIContent(message)));
             refresh = () =>
             {
                 var visible = options.Visibility(node, out var visibilityError);

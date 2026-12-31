@@ -154,7 +154,7 @@ namespace Atom.GraphProcessor.Editors
                 {
                     if (evt.button != 0 || evt.clickCount != 2 || !call.Call.Asset || !(call.Call.Asset is ISubGraphAsset asset)) return;
                     evt.StopImmediatePropagation();
-                    Owner.Context.graphWindow.OpenSubgraph(asset);
+                    Owner.Context.Editor.OpenSubgraph(asset);
                 }, TrickleDown.TrickleDown);
             }
             if (ViewModel.Definition != null)

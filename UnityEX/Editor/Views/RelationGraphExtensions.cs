@@ -15,11 +15,11 @@ namespace Atom.GraphProcessor.Editors
                 w => w.PingNode(Enabled(w).First().id), w => Enabled(w).Any());
         }
 
-        private static System.Collections.Generic.IEnumerable<(long id, RelationNode data)> Enabled(BaseGraphWindow window) =>
+        private static System.Collections.Generic.IEnumerable<(long id, RelationNode data)> Enabled(GraphEditorElement window) =>
             window.GraphProcessor.Nodes.Values.Where(n => n.Model is RelationNode).Select(n => (id: n.ID, data: (RelationNode)n.Model)).Where(n => n.data.enabled)
                 .OrderByDescending(n => n.data.priority).ThenBy(n => n.id);
 
-        private static void Draw(BaseGraphWindow window, VisualElement body)
+        private static void Draw(GraphEditorElement window, VisualElement body)
         {
             var all = window.GraphProcessor.Nodes.Values.Where(n => n.Model is RelationNode).Select(n => (id: n.ID, data: (RelationNode)n.Model))
                 .OrderByDescending(n => n.data.priority).ThenBy(n => n.id).ToArray();

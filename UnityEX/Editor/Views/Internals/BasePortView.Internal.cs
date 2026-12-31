@@ -213,7 +213,7 @@ namespace Atom.GraphProcessor.Editors
             if (!preview && port.ValueMode == PortValueMode.InputDefault)
             {
                 sourceButton = new Button { tooltip = "单击定位来源，双击选中" };
-                GraphView.Context.graphWindow.SelectionTools.BindNodeLink(sourceButton,
+                GraphView.Context.Editor.SelectionTools.BindNodeLink(sourceButton,
                     () => port.Connections.Count == 0 ? (long?)null : port.Connections[0].FromNodeID);
                 sourceButton.AddToClassList("gp-source");
                 sourceButton.Add(BlueprintArt.Glyph("path", 13, "#a1e5bd"));

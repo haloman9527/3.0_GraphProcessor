@@ -22,6 +22,11 @@ using Atom.GraphProcessor.Editors;
 [CustomView(typeof(FlowGraph))]
 public class BTGraphWindow : BaseGraphWindow
 {
+    protected override GraphEditorElement CreateEditor() => new BTGraphEditorElement();
+}
+
+public sealed class BTGraphEditorElement : GraphEditorElement
+{
     protected override BaseGraphView NewGraphView()
     {
         return new BTGraphView();

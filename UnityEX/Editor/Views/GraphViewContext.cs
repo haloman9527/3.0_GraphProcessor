@@ -7,7 +7,7 @@ namespace Atom.GraphProcessor.Editors
     public sealed class GraphViewContext : IDisposable
     {
         public PropertyEditorRegistry Editors { get; set; } = PropertyEditorRegistry.Default;
-        public BaseGraphWindow graphWindow { get; }
+        public GraphEditorElement Editor { get; }
         public GraphEditSession Session { get; }
         private readonly Dictionary<(BaseNodeProcessor,string), Action<object>> bindings = new Dictionary<(BaseNodeProcessor,string), Action<object>>();
         private bool disposed;
@@ -49,9 +49,9 @@ namespace Atom.GraphProcessor.Editors
             label.EnableInClassList("gp-error", !success && !preview.PreviewRequiresRuntime);
         }
 
-        public GraphViewContext(BaseGraphWindow window, GraphEditSession session)
+        public GraphViewContext(GraphEditorElement window, GraphEditSession session)
         {
-            graphWindow = window;
+            Editor = window;
             Session = session;
             Session.HistoryChanged += UpdateDirty;
             Session.Changed += Refresh;
@@ -59,7 +59,7 @@ namespace Atom.GraphProcessor.Editors
         }
 
         private void OnNotificationFailed(Exception error) => UnityEngine.Debug.LogException(error);
-        private void UpdateDirty() => graphWindow.SetHasUnsavedChanges(Session.IsDirty);
+        private void UpdateDirty() => Editor.SetHasUnsavedChanges(Session.IsDirty);
         internal void Dirty()
         {
             if (!disposed) Session.MarkExternalChange();
@@ -101,7 +101,7 @@ namespace Atom.GraphProcessor.Editors
         public void SetParameter(BaseNodeProcessor node, string name, object value, Action<object> refresh = null)
         {
             if (disposed) throw new ObjectDisposedException(nameof(GraphViewContext));
-            if (graphWindow.IsReadOnlyProjection) throw new InvalidOperationException("只读图不支持编辑。");
+            if (Editor.IsReadOnlyProjection) throw new InvalidOperationException("只读图不支持编辑。");
             var graph = Session.Graph;
             if (!graph.Nodes.TryGetValue(node.ID, out var active) || active != node)
                 throw new ArgumentException("节点不属于当前可编辑图。");
@@ -115,14 +115,14 @@ namespace Atom.GraphProcessor.Editors
         internal void Disconnect(BaseConnectionProcessor edge)
         {
             if (disposed) throw new ObjectDisposedException(nameof(GraphViewContext));
-            if (!graphWindow.IsProjection && edge != null && edge.Owner == Session.Graph)
+            if (!Editor.IsProjection && edge != null && edge.Owner == Session.Graph)
                 Do(new RemoveElementsCommand(Session.Graph, new IGraphElementProcessor[] { edge }));
         }
 
         public GraphEditResult Apply(IReadOnlyList<GraphEdit> edits)
         {
             if (disposed) throw new ObjectDisposedException(nameof(GraphViewContext));
-            if (graphWindow.IsReadOnlyProjection) throw new InvalidOperationException("只读图不支持编辑。");
+            if (Editor.IsReadOnlyProjection) throw new InvalidOperationException("只读图不支持编辑。");
             if (Session.Graph.NodeDefinitions == null) throw new InvalidOperationException("当前图未声明节点注册表。");
             return Session.Execute(edits, graph => graph.Validate());
         }
@@ -136,10 +136,10 @@ namespace Atom.GraphProcessor.Editors
         public CommandResult Do(ICommand command)
         {
             if (disposed) throw new ObjectDisposedException(nameof(GraphViewContext));
-            if (graphWindow.IsReadOnlyProjection) throw new InvalidOperationException("只读图不支持编辑。");
+            if (Editor.IsReadOnlyProjection) throw new InvalidOperationException("只读图不支持编辑。");
             var result = Session.Execute(command);
-            if (result.IsFailure && result.Issues.Count != 0 && graphWindow)
-                graphWindow.ShowNotification(new UnityEngine.GUIContent(result.Issues[0].Message));
+            if (result.IsFailure && result.Issues.Count != 0 && !Editor.IsDisposed)
+                Editor.ShowNotification(new UnityEngine.GUIContent(result.Issues[0].Message));
             return result;
         }
 

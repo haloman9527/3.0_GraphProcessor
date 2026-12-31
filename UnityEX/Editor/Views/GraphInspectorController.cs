@@ -15,8 +15,8 @@ namespace Atom.GraphProcessor.Editors
 {
     internal sealed class GraphInspectorController : IDisposable
     {
-        private readonly BaseGraphWindow window;
-        internal GraphInspectorController(BaseGraphWindow window) => this.window = window;
+        private readonly GraphEditorElement window;
+        internal GraphInspectorController(GraphEditorElement window) => this.window = window;
 
         private VisualElement inspectorBody => window.Panels.InspectorBody;
         private Label inspectorHint => window.Panels.InspectorHint;
@@ -31,7 +31,7 @@ namespace Atom.GraphProcessor.Editors
             // 框选、粘贴和切换节点会连续改变选择，等本轮操作结束后只构建一次属性面板。
             if (source != window.GraphView || inspectorBody == null || inspectorRefresh != null) return;
             if (!window.SelectionTools.Tracing && !window.Panels.InspectorVisible) return;
-            inspectorRefresh = window.rootVisualElement.schedule.Execute(() =>
+            inspectorRefresh = window.schedule.Execute(() =>
             {
                 inspectorRefresh = null;
                 if (source == window.GraphView) window.RefreshInspectorPanel();
@@ -269,7 +269,7 @@ namespace Atom.GraphProcessor.Editors
                 var variable = window.Variables.FindVariable(link.variableId);
                 if (variable == null) { container.Add(new Label("引用的变量已丢失")); return; }
                 container.Add(new Label($"{variable.kind}   ·   {GraphVariableController.ScopeLabel(variable.scope)}"));
-                container.Add(new Button(() => { window.Variables.RevealVariable(variable); window.Variables.SelectVariable(variable.id); }) { text = "在黑板中编辑变量", name = "OpenVariable" });
+                if (window.HasBlackboard) container.Add(new Button(() => { window.Variables.RevealVariable(variable); window.Variables.SelectVariable(variable.id); }) { text = "在黑板中编辑变量", name = "OpenVariable" });
                 return;
             }
             var entry = window.Context.ResolveDefinition(node.ViewModel);

@@ -166,7 +166,7 @@ namespace Atom.GraphProcessor.Editors
             }
             catch (Exception error)
             {
-                Context.graphWindow.ShowNotification(new GUIContent(error.GetBaseException().Message));
+                Context.Editor.ShowNotification(new GUIContent(error.GetBaseException().Message));
                 return;
             }
             ClearSelection();
@@ -196,7 +196,7 @@ namespace Atom.GraphProcessor.Editors
             try { return GraphPastePlan.Prepare(ViewModel, s_Clipboard.Nodes.ConvertAll(n => n.data), s_Clipboard.Variables); }
             catch (InvalidOperationException error)
             {
-                if (notify) Context.graphWindow.ShowNotification(new GUIContent(error.Message));
+                if (notify) Context.Editor.ShowNotification(new GUIContent(error.Message));
                 return null;
             }
         }

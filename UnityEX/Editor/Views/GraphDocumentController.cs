@@ -10,8 +10,8 @@ namespace Atom.GraphProcessor.Editors
 {
     internal sealed class GraphDocumentController
     {
-        private readonly BaseGraphWindow window;
-        internal GraphDocumentController(BaseGraphWindow window) => this.window = window;
+        private readonly GraphEditorElement window;
+        internal GraphDocumentController(GraphEditorElement window) => this.window = window;
 
         internal void CaptureVersion() => sourceVersion = AssetVersion();
 
@@ -49,13 +49,13 @@ namespace Atom.GraphProcessor.Editors
 
         internal bool CanLeaveGraph()
         {
-            if (!window.hasUnsavedChanges || window.GraphProcessor == null) return true;
+            if (!window.HasUnsavedChanges || window.GraphProcessor == null) return true;
             var action = EditorUtility.DisplayDialogComplex("切换图", "当前图有未保存的修改。", "保存并继续", "取消", "放弃修改");
             if (action == 0)
             {
                 window.SaveChanges();
             }
-            return action == 2 || !window.hasUnsavedChanges;
+            return action == 2 || !window.HasUnsavedChanges;
         }
 
         // 仅尝试创建与模型同名的资产，其他命名由业务窗口显式指定。

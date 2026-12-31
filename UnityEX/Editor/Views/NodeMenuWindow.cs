@@ -135,10 +135,9 @@ namespace Atom.GraphProcessor.Editors
 
         public bool OnSelectEntry(SearchTreeEntry searchTreeEntry, SearchWindowContext context)
         {
-            if (graphView?.panel == null || graphView.Context.graphWindow.GraphView != graphView)
+            if (graphView?.panel == null || graphView.Context.Editor.GraphView != graphView)
                 return false;
-            var windowRoot = graphView.Context.graphWindow.rootVisualElement;
-            var windowMousePosition = windowRoot.LocalToWorld(context.screenMousePosition - graphView.Context.graphWindow.position.position);
+            var windowMousePosition = GUIUtility.ScreenToGUIPoint(context.screenMousePosition);
             var graphMousePosition = graphView.contentViewContainer.WorldToLocal(windowMousePosition);
 
             var nodeEntry = searchTreeEntry.userData as INodeEntry;
@@ -164,7 +163,7 @@ namespace Atom.GraphProcessor.Editors
                 }
             }
             
-            graphView.Context.graphWindow.Focus();
+            graphView.Context.Editor.Focus();
             graphView.Focus();
             return true;
         }

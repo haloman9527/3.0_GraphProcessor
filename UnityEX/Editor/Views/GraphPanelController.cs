@@ -8,10 +8,10 @@ namespace Atom.GraphProcessor.Editors
 {
     internal sealed partial class GraphPanelController : IDisposable
     {
-        private readonly BaseGraphWindow window;
+        private readonly GraphEditorElement window;
         private readonly GraphWindowLayout layout;
 
-        internal GraphPanelController(BaseGraphWindow window, GraphWindowLayout layout)
+        internal GraphPanelController(GraphEditorElement window, GraphWindowLayout layout)
         {
             this.window = window;
             this.layout = layout;
@@ -140,7 +140,7 @@ namespace Atom.GraphProcessor.Editors
             if (variablesTab?.parent != null) Toggle(variablesTab);
         }
 
-        internal void ShowBlackboard() => Select(variablesTab);
+        internal void ShowBlackboard() { if (window.HasBlackboard) Select(variablesTab); }
 
         private void RegisterPage(Button tab, VisualElement body, bool right)
         {
@@ -260,10 +260,10 @@ namespace Atom.GraphProcessor.Editors
 
         private void BuildWorkspace()
         {
-            variablesTab = PanelTab("VariablesTab", "number", "黑板", ShowBlackboard);
-            blackboardFoldout = new VisualElement { name = "Blackboard" };
-            if (GraphCapabilities.AllowsVariables(window.GraphProcessor))
+            if (window.HasBlackboard)
             {
+                variablesTab = PanelTab("VariablesTab", "number", "黑板", ShowBlackboard);
+                blackboardFoldout = new VisualElement { name = "Blackboard" };
                 RegisterPage(variablesTab, blackboardFoldout, false);
                 window.Variables.Build();
             }

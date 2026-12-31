@@ -10,8 +10,8 @@ namespace Atom.GraphProcessor.Editors
 {
     internal sealed partial class GraphVariableController : IDisposable
     {
-        private readonly BaseGraphWindow window;
-        internal GraphVariableController(BaseGraphWindow window) => this.window = window;
+        private readonly GraphEditorElement window;
+        internal GraphVariableController(GraphEditorElement window) => this.window = window;
 
         private VisualElement inspectorBody => window.Panels.InspectorBody;
         private Label inspectorHint => window.Panels.InspectorHint;
